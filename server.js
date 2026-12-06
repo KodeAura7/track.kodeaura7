@@ -19,12 +19,7 @@ process.on('unhandledRejection', (e) => console.error('[tracker] unhandled rejec
 process.on('uncaughtException', (e) => { console.error('[tracker] fatal:', e); process.exit(1); });
 
 (async () => {
-  try {
-    await runSetup(); // create missing tables, and the owner login if OWNER_* settings are present
-  } catch (e) {
-    console.error('[tracker] Setup failed - check DB_HOST, DB_NAME, DB_USER, DB_PASS and that the database user has all privileges:', e.message);
-    process.exit(1);
-  }
+  await runSetup(); // create missing tables, and the owner login if OWNER_* settings are present (never throws)
   const store = new MySQLStore({ clearExpired: true, checkExpirationInterval: 900000, expiration: 8 * 60 * 60 * 1000 }, db.getPool());
   store.onReady().catch((e) => console.error('[tracker] Session store could not reach the database:', e.message));
   const app = createApp({ sessionStore: store });

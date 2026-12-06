@@ -8,10 +8,14 @@ const db = require('./db');
 const { hashPassword } = require('./auth');
 const { validEmail } = require('./util');
 
+/** Result of the last start-up setup, shown (code only, no secrets) at /healthz. */
+const status = { state: 'pending', step: null, code: null };
+
 async function ensureSchema() {
   const sql = fs.readFileSync(path.join(config.root, 'sql', 'schema.sql'), 'utf8')
     .split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');
   for (const stmt of sql.split(';').map((s) => s.trim()).filter(Boolean)) {
+    status.step = stmt.slice(0, 60).replace(/\s+/g, ' ');
     await db.getPool().query(stmt);
   }
 }
@@ -31,9 +35,18 @@ async function ensureOwner() {
   console.log(`[tracker] Owner login created for ${email}. Remove OWNER_PASSWORD from the settings now.`);
 }
 
+/** Never throws: a setup problem is logged and reported at /healthz, but the site still starts. */
 async function runSetup() {
-  await ensureSchema();
-  await ensureOwner();
+  try {
+    await ensureSchema();
+    status.step = 'owner';
+    await ensureOwner();
+    status.state = 'ok'; status.step = null;
+  } catch (e) {
+    status.state = 'failed'; status.code = e.code || e.name || 'ERROR';
+    console.error(`[tracker] Setup failed at "${status.step}": ${e.code || ''} ${e.message}`);
+    console.error('[tracker] Check DB_HOST, DB_NAME, DB_USER, DB_PASS and that the database user has all privileges.');
+  }
 }
 
-module.exports = { runSetup, ensureSchema, ensureOwner };
+module.exports = { runSetup, ensureSchema, ensureOwner, status };

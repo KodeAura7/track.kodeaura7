@@ -9,6 +9,7 @@ const auth = require('./lib/auth');
 const util = require('./lib/util');
 const tasks = require('./lib/tasks');
 const admin = require('./lib/admin');
+const setup = require('./lib/setup');
 
 const SESSION_LIFETIME_MS = 8 * 60 * 60 * 1000; // 8 hours
 
@@ -59,6 +60,13 @@ function createApp({ sessionStore } = {}) {
     if (config.production) res.set('Strict-Transport-Security', 'max-age=31536000');
     next();
   });
+
+  // ---- health check: set-up state and database reachability only (no secrets, no data)
+  app.get('/healthz', wrap(async (req, res) => {
+    let database = 'ok';
+    try { await db.query('SELECT 1'); } catch (e) { database = e.code || 'error'; }
+    res.status(database === 'ok' ? 200 : 503).json({ ok: database === 'ok', database, setup: setup.status.state, step: setup.status.step, code: setup.status.code });
+  }));
 
   // ---- static files (no directory listing, no dotfiles)
   app.use('/assets', express.static(path.join(config.root, 'public', 'assets'), {
