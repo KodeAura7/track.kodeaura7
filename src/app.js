@@ -371,6 +371,12 @@ function createApp({ sessionStore } = {}) {
     }
     console.error('[tracker]', err);
     if (res.headersSent) return undefined;
+    if (typeof res.view !== 'function') { // failed before the page helpers existed (e.g. the session store cannot reach the database)
+      return res.status(500).type('html').send('<!doctype html><meta charset="utf-8"><title>KodeAura7 Tracker</title>'
+        + '<body style="font-family:system-ui;max-width:32rem;margin:4rem auto;padding:0 1rem">'
+        + '<h1>Something went wrong</h1><p>The tracker could not reach its database. If you run this site, check the database '
+        + 'settings and open <a href="/healthz">/healthz</a> for the reason.</p></body>');
+    }
     return renderError(req, res, 500);
   });
 
