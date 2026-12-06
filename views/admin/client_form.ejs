@@ -1,0 +1,73 @@
+<%
+const editing = client !== null;
+const val = (k) => (old[k] === undefined || old[k] === null ? '' : String(old[k]));
+const err = (k) => String(errors[k] || '');
+const action = editing ? '/admin/clients/' + client.id : '/admin/clients';
+%>
+<main class="container stack" id="main">
+  <p class="breadcrumb flush"><a href="/admin/clients">Clients</a> / <%= editing ? client.name : 'Add client' %></p>
+  <h1><%= title %></h1>
+
+  <section class="panel" aria-labelledby="details-h">
+    <h2 class="panel-title" id="details-h"><%= editing ? 'Details' : 'New client' %></h2>
+    <form class="stack" method="post" action="<%= action %>" novalidate data-loading="Saving...">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <% if (err('_form') !== '') { %><div class="alert alert-error" role="alert"><%= err('_form') %></div><% } %>
+      <div class="form-grid">
+        <div class="field<%= err('name') !== '' ? ' has-error' : '' %>">
+          <label for="c-name">Name</label>
+          <input class="input" id="c-name" name="name" maxlength="150" required value="<%= val('name') %>"
+                 <%- err('name') !== '' ? 'aria-invalid="true" aria-describedby="c-name-err" autofocus' : '' %>>
+          <% if (err('name') !== '') { %><span class="field-error" id="c-name-err"><%= err('name') %></span><% } %>
+        </div>
+        <div class="field<%= err('company') !== '' ? ' has-error' : '' %>">
+          <label for="c-company">Company <span class="muted">(optional)</span></label>
+          <input class="input" id="c-company" name="company" maxlength="150" value="<%= val('company') %>"
+                 <%- err('company') !== '' ? 'aria-invalid="true" aria-describedby="c-company-err"' : '' %>>
+          <% if (err('company') !== '') { %><span class="field-error" id="c-company-err"><%= err('company') %></span><% } %>
+        </div>
+        <div class="field<%= err('email') !== '' ? ' has-error' : '' %>">
+          <label for="c-email">Email</label>
+          <input class="input" id="c-email" name="email" type="email" maxlength="190" required autocomplete="off" value="<%= val('email') %>"
+                 <%- err('email') !== '' ? 'aria-invalid="true" aria-describedby="c-email-err"' : '' %>>
+          <% if (err('email') !== '') { %><span class="field-error" id="c-email-err"><%= err('email') %></span><% } %>
+        </div>
+        <% if (!editing) { %>
+        <div class="field<%= err('password') !== '' ? ' has-error' : '' %>">
+          <label for="c-password">Password</label>
+          <input class="input" id="c-password" name="password" type="text" minlength="8" maxlength="72" required autocomplete="off"
+                 aria-describedby="c-password-hint<%= err('password') !== '' ? ' c-password-err' : '' %>"<%- err('password') !== '' ? ' aria-invalid="true"' : '' %>>
+          <span class="field-hint" id="c-password-hint">At least 8 characters. Share it with your client safely.</span>
+          <% if (err('password') !== '') { %><span class="field-error" id="c-password-err"><%= err('password') %></span><% } %>
+        </div>
+        <% } %>
+      </div>
+      <div class="row">
+        <button class="btn btn-primary" type="submit"><%= editing ? 'Save' : 'Add client' %></button>
+        <a class="btn" href="/admin/clients">Cancel</a>
+      </div>
+    </form>
+  </section>
+
+  <% if (editing) { %>
+  <section class="panel" id="reset-password" aria-labelledby="reset-h">
+    <h2 class="panel-title" id="reset-h">Reset password for <%= client.name %></h2>
+    <form class="stack" method="post" action="/admin/clients/<%= client.id %>/password" data-loading="Saving..."
+          data-confirm-title="Reset password for <%= client.name %>?"
+          data-confirm-text="Their old password will stop working straight away." data-confirm-button="Reset password" data-confirm-kind="primary">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <p class="muted flush">Choose a new password. Their old one will stop working straight away.</p>
+      <div class="field">
+        <label for="r-password">New password</label>
+        <input class="input" id="r-password" name="password" type="text" minlength="8" maxlength="72" required autocomplete="off" aria-describedby="r-password-hint">
+        <span class="field-hint" id="r-password-hint">At least 8 characters. Share it with your client safely.</span>
+      </div>
+      <div><button class="btn btn-primary" type="submit">Reset password</button></div>
+    </form>
+  </section>
+  <% } %>
+</main>
+<% if (editing) { %>
+<%- include('_dialogs') %>
+<script src="/assets/js/admin.js" defer></script>
+<% } %>

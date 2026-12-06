@@ -1,62 +1,50 @@
 # Client Project Tracker - Architecture
 
-Plain PHP 8 + MySQL, no framework, no build step. Runs on Hostinger shared/Cloud hosting at `track.kodeaura7.in`.
+Node.js (Express) + MySQL. Server-rendered pages (EJS) with a little vanilla JS for the board. No build step.
+Runs on Hostinger Cloud as a Node.js web app at `track.kodeaura7.in` (staging: `track-staging.kodeaura7.in`).
+(Version 1 was PHP; it is kept in the git history before the `node-rewrite` merge.)
 
-## Folder layout
-
+## Layout
 ```
-tracker/
-  public/            web root (the subdomain points here)
-    index.php        front controller
-    .htaccess        HTTPS redirect + route everything to index.php
-    assets/{css,js,img}
-  app/
-    config.sample.php  copy to config.php (git-ignored, holds secrets)
-    lib/             helpers: db, auth, csrf, access, mail, view
-    controllers/     one file per area: auth, projects, tasks, comments, admin
-    views/           PHP templates (layout + pages)
-  sql/schema.sql     tables; run once in phpMyAdmin
-  scripts/create_owner.php   CLI: creates the single owner account
-  docs/
+server.js            starts the app: checks settings, MySQL session store, listens on PORT
+src/app.js           Express app: security headers, sessions, CSRF, all routes
+src/lib/
+  config.js          settings from environment variables / .env
+  db.js              mysql2 pool, prepared statements, transactions
+  auth.js            bcrypt, login attempts + rate limit, session user loading
+  access.js          can this user see this project?
+  tasks.js           projects, board, tasks, status moves, assigning, comments (no HTTP)
+  admin.js           clients and projects (owner area, no HTTP)
+  mailer.js          email via SMTP (nodemailer), or a log file in development
+  util.js            small helpers (dates, validation, initials)
+views/               EJS templates (layout, login, projects, tasks, admin/*)
+public/assets/       css, js, img (served at /assets)
+sql/schema.sql       tables; run once in phpMyAdmin
+scripts/create-owner.js   creates the single owner login
+tests/e2e.test.js    end-to-end tests against a private MySQL
+design/              static design mock-ups (reference only)
 ```
-Only `public/` is web-accessible; `app/`, `sql/` and `scripts/` sit above the web root so config and code are never served.
 
-## Front controller and routing
+## Requests
+- `/assets/*` static files. Every other request goes through: security headers -> body parsing -> session -> CSRF check -> route.
+- Each page route has a JSON twin under `/api/...` (the board's fetch calls use it). JSON replies are `{ok:true,...}` or `{ok:false,error,errors:{field:msg}}`.
 
-`.htaccess` sends any URL that is not a real file to `public/index.php`. It loads config, starts the session, then matches `METHOD + path` against a small route table (array of regex => `[Controller, method]`), e.g. `GET /projects/(\d+)` -> `ProjectController::show`. Unmatched routes return 404. Controllers read input, call access checks, run PDO queries (prepared statements only) and render a view, or return JSON for board drag-and-drop.
+## Login and sessions
+- Owner creates users; no sign-up and no email reset (owner resets passwords).
+- Passwords: bcrypt (cost 11), 8-72 bytes. Login always does one bcrypt compare so timing does not reveal unknown emails.
+- Failed sign-ins are stored in `login_attempts`: blocked after 5 per email+IP, or 20 per IP, in 10 minutes.
+- Sessions are stored in MySQL (`sessions` table, created automatically) so they survive restarts. Cookie: HttpOnly, Secure, SameSite=Lax, 8 hours. A new session id is issued at login and logout.
+- The user row is reloaded on every request: deactivating a client, or resetting their password, ends their session immediately.
 
-## Session-based login
-
-- Owner creates users; there is no sign-up or email reset (owner resets passwords).
-- Login looks up the email, requires `is_active = 1`, checks `password_verify`, then `session_regenerate_id(true)` and stores `user_id`, `role`.
-- Passwords are hashed with `password_hash(PASSWORD_DEFAULT)`; rehash on login if needed.
-- Session cookie: `HttpOnly`, `Secure`, `SameSite=Lax`; logout destroys the session. Every request reloads the user row, so deactivating a client takes effect immediately.
-- Basic login throttling (failed-attempt delay per session/IP) added in the Backend phase.
-
-## CSRF protection
-
-A random token is stored in the session and embedded in every form (hidden field) and sent as an `X-CSRF-Token` header by the board's fetch calls. Every non-GET request is rejected with 403 unless the token matches (`hash_equals`). Output is escaped with `htmlspecialchars` to prevent XSS.
+## CSRF
+Token in the session; every POST must send it as the `_csrf` form field or the `X-CSRF-Token` header (constant-time compare), otherwise 419. EJS escapes all output by default (XSS).
 
 ## Access checks
-
-One place decides everything (`app/lib/access.php`), called by every controller before touching data:
-
-- **Owner:** may see and change everything.
-- **Client:** may only touch rows linked to their own `users.id`:
-  - project: `projects.client_id = :me`
-  - task: via its project, `JOIN projects ... WHERE projects.client_id = :me`
-  - comment: via its task, then its project
-- Lookups for clients always include the client id in the SQL `WHERE`, so another client's project/task id simply returns "not found" (404/403), never data.
-- Clients may create tasks only if `users.can_create_tasks = 1` (checked server-side on every create).
-- Assignment rules: a task can only be assigned to the owner or to the project's own client. A client may reassign only to the owner.
-- Admin pages (clients, projects, permissions) require `role = owner`.
+One rule set, enforced in `src/lib/tasks.js` and `access.js` on every call (the UI hiding a button is never the only protection):
+- Owner: everything. Client: only projects with `projects.client_id = their id`; tasks/comments are reached via their project. Someone else's id returns "not found", never data.
+- Client may create tasks only while `users.can_create_tasks = 1` (checked on every create).
+- A client may change a task only if it is assigned to them or they created it, and may only assign to the owner. The owner may assign to the owner or the project's client.
+- Admin routes require `role = owner`.
 
 ## Email
-
-Sent by SMTP (Hostinger mailbox, settings in config) on task assignment and new comment, to the person concerned (not the actor). Every attempt is logged in `email_log`; a mail failure never blocks the user's action.
-
-`app/lib/Mailer.php` is a small built-in SMTP client (plain text, SSL/STARTTLS, AUTH LOGIN) rather than vendored PHPMailer: only two plain-text emails are needed, so there is nothing to vendor or update and no Composer on the host. Setting `mail_mode` to `log` (or leaving it out) writes each email to `storage/mail.log` instead of sending; use it in development. Emails go to the other party only, never to the person who made the change or to a deactivated user. Test: `php tests/mailer_test.php`.
-
-## Node.js
-
-**Not needed.** Everything runs on PHP and MySQL, which Hostinger supports natively. The board's drag-and-drop uses a small vanilla JS file served as a static asset; no Node runtime or build tooling on the server. (The Node/React code elsewhere in this repo is the separate marketing website.)
+On task assignment and on new comments, sent to the other person only (never the actor, never a deactivated user). Every attempt is logged in `email_log`; a mail failure never blocks the action. `MAIL_MODE=log` writes emails to `storage/mail.log` instead of sending (local testing).

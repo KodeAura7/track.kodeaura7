@@ -1,0 +1,40 @@
+<%
+const isOwner = me.role === 'owner';
+const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+%>
+<main class="container stack" id="main">
+  <div class="row between">
+    <h1>Projects</h1>
+    <% if (isOwner) { %><a class="btn btn-primary" href="/admin/projects/new">New project</a><% } %>
+  </div>
+
+  <% if (!projects.length) { %>
+  <div class="empty">
+    <h2>No projects yet</h2>
+    <% if (isOwner) { %>
+    <p class="muted">Create your first project to get started.</p>
+    <a class="btn btn-primary" href="/admin/projects/new">New project</a>
+    <% } else { %>
+    <p class="muted">Your projects will show up here once we set them up.</p>
+    <% } %>
+  </div>
+  <% } else { %>
+  <div class="project-grid">
+    <% projects.forEach(function (p) {
+        const total = p.task_count, done = p.done_count, waiting = p.wait_count || 0;
+        const client = p.client_name + (p.client_company ? ' · ' + p.client_company : '');
+        const summary = total === 0 ? 'No tasks yet' : done + ' of ' + plural(total, 'task') + ' done';
+    %>
+    <a class="project-card" href="/projects/<%= p.id %>">
+      <h2><%= p.name %></h2>
+      <% if (isOwner) { %><p class="muted project-client"><%= client %></p><% } %>
+      <progress class="progress" max="<%= Math.max(total, 1) %>" value="<%= done %>" aria-label="<%= summary %>"><%= summary %></progress>
+      <div class="row between project-meta">
+        <span class="muted"><%= summary %></span>
+        <% if (waiting > 0) { %><span class="badge badge-wait"><%= waiting %> waiting on client</span><% } %>
+      </div>
+    </a>
+    <% }); %>
+  </div>
+  <% } %>
+</main>

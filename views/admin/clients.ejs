@@ -1,0 +1,80 @@
+<main class="container stack" id="main">
+  <div class="row between">
+    <h1>Admin</h1>
+    <%- include('_tabs', { tab }) %>
+  </div>
+
+  <section class="stack" aria-labelledby="clients-h">
+    <div class="row between">
+      <h2 id="clients-h">Clients</h2>
+      <a class="btn btn-primary btn-sm" href="/admin/clients/new">Add client</a>
+    </div>
+
+    <% if (!clients.length) { %>
+    <div class="empty">
+      <h2>No clients yet</h2>
+      <p class="muted">Add your first client to give them a login.</p>
+      <a class="btn btn-primary" href="/admin/clients/new">Add client</a>
+    </div>
+    <% } else { %>
+    <div class="table-wrap">
+      <table class="table admin-table">
+        <thead>
+          <tr><th scope="col">Client</th><th scope="col">Email</th><th scope="col">Status</th><th scope="col">Can create tasks</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
+        </thead>
+        <tbody>
+        <% clients.forEach(function (c) {
+            const active = Number(c.is_active) === 1;
+            const can = Number(c.can_create_tasks) === 1;
+        %>
+          <tr>
+            <td data-label="Client">
+              <span class="cell-main"><strong class="wrap"><%= c.name %></strong>
+              <% if (c.company) { %><span class="muted small wrap"><%= c.company %></span><% } %></span>
+            </td>
+            <td data-label="Email" class="wrap"><%= c.email %></td>
+            <td data-label="Status">
+              <% if (active) { %><span class="badge badge-done">Active</span><% } else { %><span class="badge badge-off">Deactivated</span><% } %>
+            </td>
+            <td data-label="Can create tasks">
+              <form method="post" action="/admin/clients/<%= c.id %>/can-create" class="row switch-form">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <input type="hidden" name="can_create_tasks" value="0">
+                <label class="switch">
+                  <input type="checkbox" role="switch" name="can_create_tasks" value="1" data-autosubmit<%- can ? ' checked' : '' %>
+                         aria-label="<%= c.name %> can create tasks">
+                  <span class="track"></span>
+                </label>
+                <noscript><button class="btn btn-sm" type="submit">Save</button></noscript>
+              </form>
+            </td>
+            <td class="cell-actions">
+              <a class="btn btn-sm" href="/admin/clients/<%= c.id %>/edit" aria-label="Edit <%= c.name %>">Edit</a>
+              <a class="btn btn-sm" href="/admin/clients/<%= c.id %>/edit#reset-password" data-reset-password data-client-id="<%= c.id %>"
+                 data-client-name="<%= c.name %>" aria-label="Reset password for <%= c.name %>">Reset password</a>
+              <% if (active) { %>
+              <form method="post" action="/admin/clients/<%= c.id %>/deactivate" data-confirm-title="Deactivate <%= c.name %>?"
+                    data-confirm-text="They won't be able to sign in. Their projects and tasks are kept. You can switch them back on any time."
+                    data-confirm-button="Deactivate">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <button class="btn btn-sm btn-danger" type="submit" aria-label="Deactivate <%= c.name %>">Deactivate</button>
+              </form>
+              <% } else { %>
+              <form method="post" action="/admin/clients/<%= c.id %>/reactivate" data-confirm-title="Reactivate <%= c.name %>?"
+                    data-confirm-text="They will be able to sign in again." data-confirm-button="Reactivate" data-confirm-kind="primary">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <button class="btn btn-sm" type="submit" aria-label="Reactivate <%= c.name %>">Reactivate</button>
+              </form>
+              <% } %>
+            </td>
+          </tr>
+        <% }); %>
+        </tbody>
+      </table>
+    </div>
+    <p class="muted small">"Can create tasks": when on, this client can add their own tasks.</p>
+    <% } %>
+  </section>
+</main>
+<%- include('_dialogs') %>
+<script src="/assets/js/admin.js" defer></script>

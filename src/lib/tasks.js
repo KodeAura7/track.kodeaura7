@@ -1,0 +1,365 @@
+'use strict';
+/**
+ * Project and task logic: lists, board, create, update, status/position, assign, detail, comments.
+ * No HTTP in here. Every function takes the signed-in user row and re-checks it against the database
+ * (still active, current can_create_tasks) and against canAccessProject() for the task's project, so a
+ * missing control in the UI never opens a hole.
+ *
+ * Failures: {ok:false, code:'not_found'|'forbidden'|'invalid'|'failed', errors:{field:message}}.
+ * 'not_found' is used both for missing rows and for rows the user may not see, so nothing is revealed.
+ */
+const db = require('./db');
+const { canAccessProject } = require('./access');
+const mailer = require('./mailer');
+const { len, toInt, parseDate, escapeHtml } = require('./util');
+
+const TASK_STATUSES = ['todo', 'in_progress', 'waiting_on_client', 'done'];
+const TASK_STATUS_LABELS = { todo: 'To Do', in_progress: 'In Progress', waiting_on_client: 'Waiting on Client', done: 'Done' };
+const TASK_TITLE_MAX = 150;
+const TASK_DESCRIPTION_MAX = 5000;
+const COMMENT_MAX = 5000;
+
+const MSG_FORBIDDEN = "You can't make this change.";
+const MSG_NO_CREATE = "You can't add tasks yourself right now. Please ask KodeAura7 to add it for you.";
+const MSG_FAILED = "We couldn't save your changes. Please try again.";
+const MSG_BAD_ASSIGNEE = "Please choose the owner or this project's client.";
+
+function fail(code, errors = {}) {
+  if (code === 'forbidden' && !Object.keys(errors).length) errors = { _form: MSG_FORBIDDEN };
+  return { ok: false, code, errors };
+}
+
+/** Fresh copy of the acting user from the database; null if missing or deactivated. */
+async function freshUser(user) {
+  if (!user || user.id == null) return null;
+  const row = await db.one('SELECT id, role, name, email, is_active, can_create_tasks FROM users WHERE id = ?', [Number(user.id)]);
+  if (!row || Number(row.is_active) !== 1 || !['owner', 'client'].includes(row.role)) return null;
+  return row;
+}
+
+// ---------------------------------------------------------------- projects
+
+/** Owner: every project. Client: only projects linked to them. Includes task counts for progress. */
+async function projectsForUser(user) {
+  const me = await freshUser(user);
+  if (!me) return [];
+  let sql = `SELECT p.id, p.client_id, p.name, p.description, p.status, p.created_at,
+                    u.name AS client_name, u.company AS client_company,
+                    (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id) AS task_count,
+                    (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.status = 'done') AS done_count,
+                    (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.status = 'waiting_on_client') AS wait_count
+               FROM projects p JOIN users u ON u.id = p.client_id`;
+  const params = [];
+  if (me.role === 'client') { sql += ' WHERE p.client_id = ?'; params.push(Number(me.id)); }
+  sql += ' ORDER BY p.created_at DESC, p.id DESC';
+  const rows = await db.query(sql, params);
+  return rows.map((r) => ({ ...r, task_count: Number(r.task_count), done_count: Number(r.done_count), wait_count: Number(r.wait_count) }));
+}
+
+/** Whether this user may create tasks in this project (used for buttons AND enforced on create). */
+async function userCanCreate(me, projectId) {
+  if (!(await canAccessProject(me, projectId))) return false;
+  return me.role === 'owner' || Number(me.can_create_tasks) === 1;
+}
+
+/** Owner: any task. Client: only tasks assigned to them or created by them. */
+function userCanModify(me, task) {
+  if (me.role === 'owner') return true;
+  const mine = Number(me.id);
+  return (task.assignee_user_id !== null && Number(task.assignee_user_id) === mine) || Number(task.created_by) === mine;
+}
+
+/** Board data: project plus tasks grouped by the four statuses, each in card order. Null if no access. */
+async function board(user, projectId) {
+  const me = await freshUser(user);
+  if (!me || !(await canAccessProject(me, projectId))) return null;
+  const project = await db.one(
+    `SELECT p.id, p.client_id, p.name, p.description, p.status, u.name AS client_name
+       FROM projects p JOIN users u ON u.id = p.client_id WHERE p.id = ?`, [projectId]);
+  if (!project) return null;
+  const rows = await db.query(
+    `SELECT t.id, t.project_id, t.title, t.status, t.assignee_user_id, a.name AS assignee_name,
+            t.due_date, t.position, t.created_by,
+            (SELECT COUNT(*) FROM comments c WHERE c.task_id = t.id) AS comment_count
+       FROM tasks t LEFT JOIN users a ON a.id = t.assignee_user_id
+      WHERE t.project_id = ? ORDER BY t.position ASC, t.id ASC`, [projectId]);
+  const columns = {};
+  for (const s of TASK_STATUSES) columns[s] = { status: s, label: TASK_STATUS_LABELS[s], tasks: [] };
+  for (const r of rows) {
+    r.comment_count = Number(r.comment_count);
+    r.can_move = userCanModify(me, r);
+    columns[r.status].tasks.push(r);
+  }
+  return { project, columns, can_create_tasks: await userCanCreate(me, projectId) };
+}
+
+// ---------------------------------------------------------------- lookup and permissions
+
+/** One task with project/people names, only if the user can access the task's project. */
+async function find(me, taskId) {
+  const row = await db.one(
+    `SELECT t.id, t.project_id, t.title, t.description, t.status, t.assignee_user_id, t.created_by,
+            t.due_date, t.position, t.created_at, t.updated_at,
+            p.name AS project_name, p.client_id AS project_client_id, c.name AS client_name,
+            a.name AS assignee_name, cr.name AS creator_name
+       FROM tasks t
+       JOIN projects p ON p.id = t.project_id
+       JOIN users c ON c.id = p.client_id
+       LEFT JOIN users a ON a.id = t.assignee_user_id
+       LEFT JOIN users cr ON cr.id = t.created_by
+      WHERE t.id = ?`, [taskId]);
+  if (!row || !(await canAccessProject(me, Number(row.project_id)))) return null;
+  return row;
+}
+
+/** People this user may assign this task to: the owner, plus the project's client (owner only). */
+async function assignOptions(me, projectClientId) {
+  const owners = await db.query("SELECT id, name, role FROM users WHERE role = 'owner' AND is_active = 1 ORDER BY id");
+  if (me.role === 'client') return owners;
+  const client = await db.one("SELECT id, name, role FROM users WHERE id = ? AND role = 'client' AND is_active = 1", [Number(projectClientId)]);
+  return client ? [...owners, client] : owners;
+}
+
+/** [code, message] when assigneeId is not allowed for this actor and project; null when fine. */
+async function assigneeError(me, projectClientId, assigneeId) {
+  const target = await db.one('SELECT id, role, is_active FROM users WHERE id = ?', [assigneeId]);
+  const isOwner = !!target && target.role === 'owner';
+  const isProjectClient = !!target && target.role === 'client' && Number(target.id) === Number(projectClientId);
+  if (me.role === 'client' && !(target && isOwner && Number(target.is_active) === 1)) {
+    return ['forbidden', 'You can only hand a task back to KodeAura7.'];
+  }
+  if (!target || !(isOwner || isProjectClient) || Number(target.is_active) !== 1) return ['invalid', MSG_BAD_ASSIGNEE];
+  return null;
+}
+
+// ---------------------------------------------------------------- create / update
+
+/** Validate task fields. With partial, only the keys present are checked. Returns [clean, errors]. */
+function validateFields(input, partial) {
+  const clean = {}; const errors = {};
+  const has = (k) => Object.prototype.hasOwnProperty.call(input, k);
+  if (!partial || has('title')) {
+    const title = typeof input.title === 'string' ? input.title.trim() : '';
+    if (title === '') errors.title = 'Please give the task a title.';
+    else if (len(title) > TASK_TITLE_MAX) errors.title = 'Please keep the title under 150 characters.';
+    clean.title = title;
+  }
+  if (has('description')) {
+    let d = input.description;
+    d = d === null || d === undefined ? '' : (typeof d === 'string' ? d.trim() : null);
+    if (d === null || len(d) > TASK_DESCRIPTION_MAX) errors.description = 'Please keep the description under 5000 characters.';
+    else clean.description = d === '' ? null : d;
+  }
+  if (has('due_date')) {
+    const due = input.due_date;
+    if (due === null || due === undefined || due === '') clean.due_date = null;
+    else if (typeof due === 'string' && parseDate(due.trim()) !== null) clean.due_date = due.trim();
+    else errors.due_date = "That date doesn't look right.";
+  }
+  return [clean, errors];
+}
+
+const nextPosition = async (projectId, status, conn) =>
+  Number(await db.scalar('SELECT COALESCE(MAX(position), -1) + 1 FROM tasks WHERE project_id = ? AND status = ?', [projectId, status], conn));
+
+/**
+ * Create a task. The owner may create in any project; a client only in their own project and only
+ * while users.can_create_tasks = 1. Optional input: description, due_date, status, assignee_user_id.
+ */
+async function create(user, projectId, input) {
+  const me = await freshUser(user);
+  if (!me || !(await canAccessProject(me, projectId))) return fail('not_found');
+  if (!(await userCanCreate(me, projectId))) return fail('forbidden', { _form: MSG_NO_CREATE });
+  const [clean, errors] = validateFields(input, false);
+
+  const status = input.status === undefined || input.status === null || input.status === '' ? 'todo' : input.status;
+  if (typeof status !== 'string' || !TASK_STATUSES.includes(status)) errors.status = 'Please choose a valid status.';
+  let assignee = null;
+  const raw = input.assignee_user_id;
+  if (raw !== undefined && raw !== null && raw !== '') {
+    assignee = toInt(raw);
+    const clientId = Number(await db.scalar('SELECT client_id FROM projects WHERE id = ?', [projectId]));
+    const err = assignee === null ? ['invalid', MSG_BAD_ASSIGNEE] : await assigneeError(me, clientId, assignee);
+    if (err) errors.assignee_user_id = err[1];
+  }
+  if (Object.keys(errors).length) return fail('invalid', errors);
+
+  let id;
+  try {
+    const res = await db.query(
+      `INSERT INTO tasks (project_id, title, description, status, assignee_user_id, created_by, due_date, position)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [projectId, clean.title, clean.description ?? null, status, assignee, Number(me.id), clean.due_date ?? null,
+        await nextPosition(projectId, status)]);
+    id = res.insertId;
+  } catch (e) {
+    console.error('[tracker] create task:', e.message);
+    return fail('failed', { _form: "We couldn't add the task. Please try again." });
+  }
+  const task = await find(me, id);
+  if (assignee !== null && assignee !== Number(me.id)) await mailer.notifyTaskAssigned(task, me, assignee);
+  return { ok: true, errors: {}, id, task };
+}
+
+/** Edit title, description and due date (only the keys sent). Client: only tasks that are theirs to change. */
+async function update(user, taskId, input) {
+  const me = await freshUser(user);
+  const task = me ? await find(me, taskId) : null;
+  if (!task) return fail('not_found');
+  if (!userCanModify(me, task)) return fail('forbidden');
+  const [clean, errors] = validateFields(input, true);
+  if (Object.keys(errors).length) return fail('invalid', errors);
+  const cols = Object.keys(clean); // column names come from validateFields, never from input
+  if (cols.length) {
+    try {
+      await db.query(`UPDATE tasks SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, [...cols.map((c) => clean[c]), taskId]);
+    } catch (e) {
+      console.error('[tracker] update task:', e.message);
+      return fail('failed', { _form: MSG_FAILED });
+    }
+  }
+  return { ok: true, errors: {}, task: await find(me, taskId) };
+}
+
+/**
+ * Move a task to a status and (optionally) a position in that column, renumbering both columns.
+ * position null = end of the column. Used by the status drop-down and by drag-and-drop.
+ */
+async function setStatus(user, taskId, status, position = null) {
+  const me = await freshUser(user);
+  const task = me ? await find(me, taskId) : null;
+  if (!task) return fail('not_found');
+  if (!userCanModify(me, task)) return fail('forbidden');
+  if (typeof status !== 'string' || !TASK_STATUSES.includes(status)) return fail('invalid', { status: 'Please choose a valid status.' });
+  let pos = null;
+  if (position !== null && position !== undefined && position !== '') {
+    pos = toInt(position);
+    if (pos === null || pos < 0) return fail('invalid', { position: 'Please send a valid position.' });
+  }
+  const projectId = Number(task.project_id);
+  const old = task.status;
+  try {
+    await db.transaction(async (conn) => {
+      const others = await db.query(
+        'SELECT id, position FROM tasks WHERE project_id = ? AND status = ? AND id <> ? ORDER BY position ASC, id ASC FOR UPDATE',
+        [projectId, status, taskId], conn);
+      const at = pos === null ? others.length : Math.min(pos, others.length);
+      others.splice(at, 0, { id: taskId, position: -1 });
+      for (let i = 0; i < others.length; i++) {
+        const row = others[i];
+        if (Number(row.id) === taskId) await db.query('UPDATE tasks SET status = ?, position = ? WHERE id = ?', [status, i, taskId], conn);
+        else if (Number(row.position) !== i) await db.query('UPDATE tasks SET position = ? WHERE id = ?', [i, Number(row.id)], conn);
+      }
+      if (old !== status) { // close the gap in the column it left
+        const left = await db.query('SELECT id, position FROM tasks WHERE project_id = ? AND status = ? ORDER BY position ASC, id ASC',
+          [projectId, old], conn);
+        for (let i = 0; i < left.length; i++) {
+          if (Number(left[i].position) !== i) await db.query('UPDATE tasks SET position = ? WHERE id = ?', [i, Number(left[i].id)], conn);
+        }
+      }
+    });
+  } catch (e) {
+    console.error('[tracker] move task:', e.message);
+    return fail('failed', { _form: "We couldn't move that task. It has been put back. Please try again." });
+  }
+  return { ok: true, errors: {}, task: await find(me, taskId) };
+}
+
+/**
+ * Assign a task. Owner: to the owner or the project's client (or null to unassign).
+ * Client: only to the owner, and only on tasks that are theirs to change.
+ */
+async function assign(user, taskId, assigneeId) {
+  const me = await freshUser(user);
+  const task = me ? await find(me, taskId) : null;
+  if (!task) return fail('not_found');
+  if (!userCanModify(me, task)) return fail('forbidden');
+  let target = null;
+  if (assigneeId !== null && assigneeId !== undefined && assigneeId !== '') {
+    target = toInt(assigneeId);
+    const err = target === null ? ['invalid', MSG_BAD_ASSIGNEE] : await assigneeError(me, Number(task.project_client_id), target);
+    if (err) return fail(err[0], { assignee_user_id: err[1] });
+  } else if (me.role === 'client') {
+    return fail('forbidden', { assignee_user_id: 'You can only hand a task back to KodeAura7.' });
+  }
+  const before = task.assignee_user_id === null ? null : Number(task.assignee_user_id);
+  const changed = before !== target;
+  if (changed) {
+    try { await db.query('UPDATE tasks SET assignee_user_id = ? WHERE id = ?', [target, taskId]); }
+    catch (e) { console.error('[tracker] assign task:', e.message); return fail('failed', { _form: MSG_FAILED }); }
+  }
+  const fresh = await find(me, taskId);
+  if (changed && target !== null && target !== Number(me.id)) await mailer.notifyTaskAssigned(fresh, me, target);
+  return { ok: true, errors: {}, changed, task: fresh };
+}
+
+// ---------------------------------------------------------------- detail and comments
+
+function presentComment(row) {
+  return {
+    id: Number(row.id), task_id: Number(row.task_id), user_id: Number(row.user_id),
+    author_name: row.author_name, author_role: row.author_role,
+    body: row.body, // raw text: insert with textContent
+    body_html: escapeHtml(row.body).replace(/\r\n|\r|\n/g, '<br>'), // already escaped: safe for innerHTML
+    created_at: row.created_at,
+  };
+}
+
+async function commentRows(taskId) {
+  const rows = await db.query(
+    `SELECT c.id, c.task_id, c.user_id, c.body, c.created_at, u.name AS author_name, u.role AS author_role
+       FROM comments c JOIN users u ON u.id = c.user_id
+      WHERE c.task_id = ? ORDER BY c.created_at ASC, c.id ASC`, [taskId]);
+  return rows.map(presentComment);
+}
+
+/** Task page data: task, comments (oldest first) and what this user may do. Null if no access. */
+async function detail(user, taskId) {
+  const me = await freshUser(user);
+  const task = me ? await find(me, taskId) : null;
+  if (!task) return null;
+  const can = userCanModify(me, task);
+  return {
+    task,
+    status_label: TASK_STATUS_LABELS[task.status] || task.status,
+    comments: await commentRows(taskId),
+    can_edit: can, can_change_status: can, can_assign: can,
+    assign_options: can ? await assignOptions(me, task.project_client_id) : [],
+    can_comment: true,
+  };
+}
+
+/** Comments on a task, oldest first. Null if the user cannot see the task. */
+async function commentList(user, taskId) {
+  const me = await freshUser(user);
+  if (!me || !(await find(me, taskId))) return null;
+  return commentRows(taskId);
+}
+
+/** Add a comment (anyone who can see the task, including a client without create rights). */
+async function commentAdd(user, taskId, body) {
+  const me = await freshUser(user);
+  const task = me ? await find(me, taskId) : null;
+  if (!task) return fail('not_found');
+  const text = typeof body === 'string' ? body.trim() : '';
+  if (text === '') return fail('invalid', { body: 'Please write something before posting.' });
+  if (len(text) > COMMENT_MAX) return fail('invalid', { body: 'Please keep the comment under 5000 characters.' });
+  let id;
+  try {
+    id = (await db.query('INSERT INTO comments (task_id, user_id, body) VALUES (?, ?, ?)', [taskId, Number(me.id), text])).insertId;
+  } catch (e) {
+    console.error('[tracker] add comment:', e.message);
+    return fail('failed', { _form: MSG_FAILED });
+  }
+  const comment = presentComment({
+    id, task_id: taskId, user_id: Number(me.id), body: text, author_name: me.name, author_role: me.role,
+    created_at: await db.scalar('SELECT created_at FROM comments WHERE id = ?', [id]),
+  });
+  await mailer.notifyCommentAdded(task, me, comment);
+  return { ok: true, errors: {}, comment };
+}
+
+module.exports = {
+  TASK_STATUSES, TASK_STATUS_LABELS, MSG_FORBIDDEN, fail, freshUser, projectsForUser, board, find, userCanCreate,
+  userCanModify, assignOptions, create, update, setStatus, assign, detail, commentList, commentAdd,
+};

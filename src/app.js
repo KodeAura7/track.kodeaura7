@@ -1,0 +1,372 @@
+'use strict';
+const path = require('path');
+const crypto = require('crypto');
+const express = require('express');
+const session = require('express-session');
+const config = require('./lib/config');
+const db = require('./lib/db');
+const auth = require('./lib/auth');
+const util = require('./lib/util');
+const tasks = require('./lib/tasks');
+const admin = require('./lib/admin');
+
+const SESSION_LIFETIME_MS = 8 * 60 * 60 * 1000; // 8 hours
+
+const ERROR_PAGES = {
+  403: ['No access', 'This area is only for the KodeAura7 team.'],
+  404: ['Page not found', "We can't find that page, or you don't have access to it."],
+  419: ['Please try again', 'This page was open for too long. Please reload it and try again.'],
+  500: ['Something went wrong', "It's on our side, not yours. Please try again in a moment."],
+};
+const HTTP_STATUS = { not_found: 404, forbidden: 403, invalid: 422, failed: 500 };
+
+const wantsJson = (req) => req.path.startsWith('/api/') || String(req.headers.accept || '').includes('application/json');
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const body = (req) => (req.body && typeof req.body === 'object' ? req.body : {});
+const id = (req) => parseInt(req.params.id, 10);
+const redirect = (res, to) => res.redirect(303, to);
+
+function flashSet(req, kind, message) { req.session[kind === 'error' ? 'flashError' : 'flash'] = message; }
+function flashPull(req) {
+  const out = { notice: req.session.flash || null, flash_error: req.session.flashError || null };
+  delete req.session.flash; delete req.session.flashError;
+  return out;
+}
+
+function renderError(req, res, status) {
+  const [title, message] = ERROR_PAGES[status] || ERROR_PAGES[500];
+  if (wantsJson(req)) return res.status(status).json({ ok: false, error: message, status });
+  return res.view('error', { title, message }, status);
+}
+
+function createApp({ sessionStore } = {}) {
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', /^\d+$/.test(config.trustProxy) ? parseInt(config.trustProxy, 10) : config.trustProxy);
+  app.set('view engine', 'ejs');
+  app.set('views', path.join(config.root, 'views'));
+
+  // ---- security headers
+  app.use((req, res, next) => {
+    res.set({
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'same-origin',
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+      'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; form-action 'self'",
+      'Cache-Control': 'no-store',
+    });
+    if (config.production) res.set('Strict-Transport-Security', 'max-age=31536000');
+    next();
+  });
+
+  // ---- static files (no directory listing, no dotfiles)
+  app.use('/assets', express.static(path.join(config.root, 'public', 'assets'), {
+    index: false, dotfiles: 'ignore', redirect: false,
+    setHeaders: (res) => res.set('Cache-Control', 'public, max-age=3600'),
+  }));
+  app.get('/favicon.ico', (req, res) => res.redirect(301, '/assets/img/logo-placeholder.svg'));
+
+  app.use(express.urlencoded({ extended: false, limit: '100kb' }));
+  app.use(express.json({ limit: '100kb' }));
+
+  // ---- sessions
+  app.use(session({
+    name: config.sessionName,
+    secret: config.sessionSecret,
+    store: sessionStore,
+    resave: false,
+    saveUninitialized: true, // the login form needs a session to carry its CSRF token
+    proxy: true,
+    cookie: { httpOnly: true, sameSite: 'lax', secure: config.production, maxAge: SESSION_LIFETIME_MS, path: '/' },
+  }));
+
+  // Absolute lifetime, CSRF token, signed-in user, view helper.
+  app.use(wrap(async (req, res, next) => {
+    const s = req.session;
+    if (s.startedAt && Date.now() - s.startedAt > SESSION_LIFETIME_MS) {
+      await new Promise((r) => s.regenerate(r));
+    }
+    req.session.startedAt = req.session.startedAt || Date.now();
+    req.session.csrf = req.session.csrf || crypto.randomBytes(32).toString('hex');
+    req.user = await auth.loadUser(req);
+    if (!req.user && req.session.userId) { // deactivated, or password changed: drop the stale login
+      await new Promise((r) => req.session.regenerate(r));
+      req.session.startedAt = Date.now();
+      req.session.csrf = crypto.randomBytes(32).toString('hex');
+    }
+    res.locals.csrfToken = req.session.csrf;
+    res.locals.me = req.user;
+    res.locals.path = req.path;
+    res.locals.u = util;
+    res.view = (name, vars = {}, status = 200) => {
+      const locals = { ...res.locals, ...vars };
+      app.render(name, locals, (err, content) => {
+        if (err) return next(err);
+        app.render('layout', { ...locals, content }, (err2, html) => {
+          if (err2) return next(err2);
+          return res.status(status).type('html').send(html);
+        });
+      });
+    };
+    next();
+  }));
+
+  // ---- CSRF: every non-GET request must carry the session token (form field or X-CSRF-Token header)
+  app.use((req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+    const sent = body(req)._csrf || req.get('x-csrf-token');
+    if (typeof sent === 'string' && auth.safeEqual(req.session.csrf, sent)) return next();
+    return renderError(req, res, 419);
+  });
+
+  // ---- guards
+  const requireLogin = (req, res, next) => {
+    if (req.user) return next();
+    if (wantsJson(req)) return res.status(401).json({ ok: false, error: 'Please sign in again.', status: 401 });
+    return redirect(res, '/login');
+  };
+  const requireOwner = [requireLogin, (req, res, next) => (req.user.role === 'owner' ? next() : renderError(req, res, 403))];
+
+  // ---- auth
+  app.get('/', (req, res) => redirect(res, req.user ? '/projects' : '/login'));
+
+  app.get('/login', (req, res) => {
+    if (req.user) return redirect(res, '/projects');
+    const notice = req.session.flash || null; delete req.session.flash;
+    return res.view('login', { title: 'Sign in', bare: true, error: null, email: '', notice });
+  });
+
+  app.post('/login', wrap(async (req, res) => {
+    const email = util.str(body(req).email).trim();
+    const password = util.str(body(req).password);
+    const show = (error, status, keepEmail = true) =>
+      res.view('login', { title: 'Sign in', bare: true, error, email: keepEmail ? email : '', notice: null }, status);
+    const bad = auth.validLoginInput(email, password);
+    if (bad) return show(bad, 422, bad !== 'Please enter your email.');
+    const result = await auth.attemptLogin(email, password, String(req.ip || '0.0.0.0').slice(0, 45));
+    if (result.ok) { await auth.loginUser(req, result.user); return redirect(res, '/projects'); }
+    const messages = {
+      blocked: ['Too many tries. Please wait a few minutes and try again.', 429],
+      deactivated: ['This account has been switched off. Please contact KodeAura7 to get access again.', 403],
+      invalid: ['The email or password is not correct. Please try again.', 401],
+    };
+    const [msg, status] = messages[result.reason];
+    return show(msg, status);
+  }));
+
+  app.post('/logout', wrap(async (req, res) => {
+    await new Promise((r) => req.session.regenerate(r)); // old session is gone; the new one only carries the notice
+    req.session.flash = 'You have been signed out.';
+    req.session.startedAt = Date.now();
+    return redirect(res, '/login');
+  }));
+
+  // ---- owner admin area
+  const clientMsg = (tpl, client) => tpl.replace('{client_name}', client.name);
+  const notFound = (req, res) => renderError(req, res, 404);
+
+  app.get('/admin/clients', requireOwner, wrap(async (req, res) =>
+    res.view('admin/clients', { title: 'Clients', tab: 'clients', clients: await admin.listClients(), ...flashPull(req) })));
+
+  app.get('/admin/clients/new', requireOwner, (req, res) =>
+    res.view('admin/client_form', { title: 'Add client', client: null, errors: {}, old: {}, ...flashPull(req) }));
+
+  app.post('/admin/clients', requireOwner, wrap(async (req, res) => {
+    const r = await admin.createClient(body(req));
+    if (!r.ok) {
+      const old = { ...body(req) }; delete old.password; // never echo a password back
+      return res.view('admin/client_form', { title: 'Add client', client: null, errors: r.errors, old, ...flashPull(req) }, 422);
+    }
+    flashSet(req, 'notice', clientMsg('Client added. {client_name} can now sign in with the email and password you set.', r.client));
+    return redirect(res, '/admin/clients');
+  }));
+
+  app.get('/admin/clients/:id(\\d{1,9})/edit', requireOwner, wrap(async (req, res) => {
+    const client = await admin.findClient(id(req));
+    if (!client) return notFound(req, res);
+    return res.view('admin/client_form', { title: 'Edit client', client, errors: {}, old: client, ...flashPull(req) });
+  }));
+
+  app.post('/admin/clients/:id(\\d{1,9})', requireOwner, wrap(async (req, res) => {
+    const r = await admin.updateClient(id(req), body(req));
+    if (r === null) return notFound(req, res);
+    if (!r.ok) {
+      return res.view('admin/client_form', {
+        title: 'Edit client', client: await admin.findClient(id(req)), errors: r.errors, old: body(req), ...flashPull(req),
+      }, 422);
+    }
+    flashSet(req, 'notice', 'Client details saved.');
+    return redirect(res, '/admin/clients');
+  }));
+
+  app.post('/admin/clients/:id(\\d{1,9})/password', requireOwner, wrap(async (req, res) => {
+    const r = await admin.resetClientPassword(id(req), util.str(body(req).password));
+    if (r === null) return notFound(req, res);
+    if (!r.ok) { flashSet(req, 'error', Object.values(r.errors)[0]); return redirect(res, `/admin/clients/${id(req)}/edit`); }
+    flashSet(req, 'notice', clientMsg('Password changed. Please share the new password with {client_name}.', r.client));
+    return redirect(res, '/admin/clients');
+  }));
+
+  const setActive = (active) => wrap(async (req, res) => {
+    const r = await admin.setClientActive(id(req), active, Number(req.user.id));
+    if (r === null) return notFound(req, res);
+    if (!r.ok) { flashSet(req, 'error', Object.values(r.errors)[0]); return redirect(res, '/admin/clients'); }
+    flashSet(req, 'notice', clientMsg(active ? '{client_name} can sign in again.' : '{client_name} has been deactivated.', r.client));
+    return redirect(res, '/admin/clients');
+  });
+  app.post('/admin/clients/:id(\\d{1,9})/deactivate', requireOwner, setActive(false));
+  app.post('/admin/clients/:id(\\d{1,9})/reactivate', requireOwner, setActive(true));
+
+  app.post('/admin/clients/:id(\\d{1,9})/can-create', requireOwner, wrap(async (req, res) => {
+    const raw = body(req).can_create_tasks;
+    const allowed = (Array.isArray(raw) ? raw[raw.length - 1] : raw) === '1'; // the form sends a hidden 0 then the checkbox 1
+    const r = await admin.setCanCreateTasks(id(req), allowed);
+    if (r === null) return notFound(req, res);
+    if (!r.ok) { flashSet(req, 'error', Object.values(r.errors)[0]); return redirect(res, '/admin/clients'); }
+    flashSet(req, 'notice', clientMsg(allowed ? '{client_name} can now create tasks.' : '{client_name} can no longer create tasks.', r.client));
+    return redirect(res, '/admin/clients');
+  }));
+
+  app.get('/admin/projects', requireOwner, wrap(async (req, res) =>
+    res.view('admin/projects', { title: 'Admin projects', tab: 'projects', projects: await admin.listProjects(), ...flashPull(req) })));
+
+  app.get('/admin/projects/new', requireOwner, wrap(async (req, res) =>
+    res.view('admin/project_form', {
+      title: 'New project', project: null, clients: await admin.listClients(), errors: {},
+      old: { client_id: util.str(req.query.client_id), status: 'active' }, ...flashPull(req),
+    })));
+
+  app.post('/admin/projects', requireOwner, wrap(async (req, res) => {
+    const r = await admin.createProject(body(req));
+    if (!r.ok) {
+      return res.view('admin/project_form', {
+        title: 'New project', project: null, clients: await admin.listClients(), errors: r.errors, old: body(req), ...flashPull(req),
+      }, 422);
+    }
+    flashSet(req, 'notice', clientMsg('Project created and linked to {client_name}.', r.client));
+    return redirect(res, '/admin/projects');
+  }));
+
+  app.get('/admin/projects/:id(\\d{1,9})/edit', requireOwner, wrap(async (req, res) => {
+    const project = await admin.findProject(id(req));
+    if (!project) return notFound(req, res);
+    return res.view('admin/project_form', {
+      title: 'Edit project', project, clients: await admin.listClients(), errors: {}, old: project, ...flashPull(req),
+    });
+  }));
+
+  app.post('/admin/projects/:id(\\d{1,9})', requireOwner, wrap(async (req, res) => {
+    const r = await admin.updateProject(id(req), body(req));
+    if (r === null) return notFound(req, res);
+    if (!r.ok) {
+      return res.view('admin/project_form', {
+        title: 'Edit project', project: await admin.findProject(id(req)), clients: await admin.listClients(),
+        errors: r.errors, old: body(req), ...flashPull(req),
+      }, 422);
+    }
+    flashSet(req, 'notice', 'Project saved.');
+    return redirect(res, '/admin/projects');
+  }));
+
+  // ---- projects, board, tasks, comments. Each route serves the page flow and the JSON twin under /api.
+  const both = (p) => [p, `/api${p}`];
+
+  const taskMessage = (r) => (r.code === 'not_found'
+    ? "We can't find that page, or you don't have access to it."
+    : (Object.values(r.errors)[0] || tasks.MSG_FORBIDDEN));
+
+  /** Failed result: JSON gets status + messages; HTML gets the 404 page or a flash message and a redirect back. */
+  function respondFailure(req, res, r, backUrl) {
+    const status = HTTP_STATUS[r.code] || 500;
+    if (wantsJson(req)) return res.status(status).json({ ok: false, error: taskMessage(r), errors: r.errors });
+    if (r.code === 'not_found') return renderError(req, res, 404);
+    flashSet(req, 'error', taskMessage(r));
+    return redirect(res, backUrl);
+  }
+  function respondSuccess(req, res, json, notice, to, status = 200) {
+    if (wantsJson(req)) return res.status(status).json({ ok: true, ...json });
+    flashSet(req, 'notice', notice);
+    return redirect(res, to);
+  }
+
+  app.get(both('/projects'), requireLogin, wrap(async (req, res) => {
+    const projects = await tasks.projectsForUser(req.user);
+    if (wantsJson(req)) return res.json({ ok: true, projects });
+    return res.view('projects/index', { title: 'Projects', projects, ...flashPull(req) });
+  }));
+
+  app.get(['/projects/:id(\\d{1,9})', '/api/projects/:id(\\d{1,9})/board'], requireLogin, wrap(async (req, res) => {
+    const b = await tasks.board(req.user, id(req));
+    if (!b) return respondFailure(req, res, tasks.fail('not_found'), '/projects');
+    if (wantsJson(req)) return res.json({ ok: true, ...b });
+    const assignees = b.can_create_tasks ? await tasks.assignOptions(await tasks.freshUser(req.user), b.project.client_id) : [];
+    return res.view('projects/board', {
+      title: b.project.name, board: b, statuses: tasks.TASK_STATUS_LABELS, assignees,
+      view: req.query.view === 'list' ? 'list' : 'board', forcedView: req.query.view !== undefined, ...flashPull(req),
+    });
+  }));
+
+  app.post(both('/projects/:id(\\d{1,9})/tasks'), requireLogin, wrap(async (req, res) => {
+    const r = await tasks.create(req.user, id(req), body(req));
+    if (!r.ok) return respondFailure(req, res, r, `/projects/${id(req)}`);
+    return respondSuccess(req, res, { task: r.task }, 'Task added.', `/tasks/${r.id}`, 201);
+  }));
+
+  app.get(both('/tasks/:id(\\d{1,9})'), requireLogin, wrap(async (req, res) => {
+    const d = await tasks.detail(req.user, id(req));
+    if (!d) return respondFailure(req, res, tasks.fail('not_found'), '/projects');
+    if (wantsJson(req)) return res.json({ ok: true, ...d });
+    return res.view('tasks/show', { title: d.task.title, statuses: tasks.TASK_STATUS_LABELS, ...d, ...flashPull(req) });
+  }));
+
+  app.post(both('/tasks/:id(\\d{1,9})'), requireLogin, wrap(async (req, res) => {
+    const r = await tasks.update(req.user, id(req), body(req));
+    if (!r.ok) return respondFailure(req, res, r, `/tasks/${id(req)}`);
+    return respondSuccess(req, res, { task: r.task }, 'Changes saved.', `/tasks/${id(req)}`);
+  }));
+
+  app.post(both('/tasks/:id(\\d{1,9})/status'), requireLogin, wrap(async (req, res) => {
+    const r = await tasks.setStatus(req.user, id(req), body(req).status, body(req).position);
+    if (!r.ok) return respondFailure(req, res, r, `/tasks/${id(req)}`);
+    return respondSuccess(req, res, { task: r.task }, `Moved to ${tasks.TASK_STATUS_LABELS[r.task.status]}.`, `/tasks/${id(req)}`);
+  }));
+
+  app.post(both('/tasks/:id(\\d{1,9})/assign'), requireLogin, wrap(async (req, res) => {
+    const r = await tasks.assign(req.user, id(req), body(req).assignee_user_id);
+    if (!r.ok) return respondFailure(req, res, r, `/tasks/${id(req)}`);
+    const name = r.task.assignee_name;
+    let notice;
+    if (req.user.role === 'client') notice = "Handed back to KodeAura7. We've let them know by email.";
+    else notice = name === null ? 'Changes saved.' : `Assigned to ${name}. We've let them know by email.`;
+    return respondSuccess(req, res, { task: r.task, changed: r.changed }, notice, `/tasks/${id(req)}`);
+  }));
+
+  app.get('/api/tasks/:id(\\d{1,9})/comments', requireLogin, wrap(async (req, res) => {
+    const comments = await tasks.commentList(req.user, id(req));
+    if (!comments) return respondFailure(req, res, tasks.fail('not_found'), '/projects');
+    return res.json({ ok: true, comments });
+  }));
+
+  app.post(both('/tasks/:id(\\d{1,9})/comments'), requireLogin, wrap(async (req, res) => {
+    const r = await tasks.commentAdd(req.user, id(req), body(req).body);
+    if (!r.ok) return respondFailure(req, res, r, `/tasks/${id(req)}`);
+    return respondSuccess(req, res, { comment: r.comment }, 'Comment posted.', `/tasks/${id(req)}`, 201);
+  }));
+
+  // ---- fallbacks
+  app.use((req, res) => renderError(req, res, 404));
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, req, res, next) => {
+    if (err && (err.type === 'entity.parse.failed' || err.type === 'entity.too.large')) {
+      return res.status(err.status || 400).json({ ok: false, error: 'We could not read that request.', status: err.status || 400 });
+    }
+    console.error('[tracker]', err);
+    if (res.headersSent) return undefined;
+    return renderError(req, res, 500);
+  });
+
+  return app;
+}
+
+module.exports = { createApp, db };

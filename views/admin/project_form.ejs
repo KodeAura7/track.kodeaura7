@@ -1,0 +1,61 @@
+<%
+const editing = project !== null;
+const val = (k) => (old[k] === undefined || old[k] === null ? '' : String(old[k]));
+const err = (k) => String(errors[k] || '');
+const action = editing ? '/admin/projects/' + project.id : '/admin/projects';
+const statusOptions = { active: 'Active', on_hold: 'On hold', completed: 'Completed', archived: 'Archived' };
+const currentStatus = val('status') !== '' ? val('status') : 'active';
+%>
+<main class="container stack" id="main">
+  <p class="breadcrumb flush"><a href="/admin/projects">Projects</a> / <%= editing ? project.name : 'New project' %></p>
+  <h1><%= title %></h1>
+
+  <section class="panel" aria-labelledby="project-h">
+    <h2 class="panel-title" id="project-h">Project details</h2>
+    <% if (!clients.length) { %>
+    <div class="alert alert-error" role="alert">Add a client first, then you can link a project to them. <a href="/admin/clients/new">Add client</a></div>
+    <% } %>
+    <form class="stack" method="post" action="<%= action %>" novalidate data-loading="Saving...">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <% if (err('_form') !== '') { %><div class="alert alert-error" role="alert"><%= err('_form') %></div><% } %>
+      <div class="form-grid">
+        <div class="field<%= err('name') !== '' ? ' has-error' : '' %>">
+          <label for="p-name">Project name</label>
+          <input class="input" id="p-name" name="name" maxlength="190" required value="<%= val('name') %>"
+                 <%- err('name') !== '' ? 'aria-invalid="true" aria-describedby="p-name-err" autofocus' : '' %>>
+          <% if (err('name') !== '') { %><span class="field-error" id="p-name-err"><%= err('name') %></span><% } %>
+        </div>
+        <div class="field<%= err('client_id') !== '' ? ' has-error' : '' %>">
+          <label for="p-client">Client</label>
+          <select id="p-client" name="client_id" required<%- err('client_id') !== '' ? ' aria-invalid="true" aria-describedby="p-client-err"' : '' %>>
+            <option value="">Select a client...</option>
+            <% clients.forEach(function (c) { %>
+            <option value="<%= c.id %>"<%- String(c.id) === val('client_id') ? ' selected' : '' %>>
+              <%= c.name + (c.company ? ' (' + c.company + ')' : '') + (Number(c.is_active) === 1 ? '' : ' - deactivated') %>
+            </option>
+            <% }); %>
+          </select>
+          <% if (err('client_id') !== '') { %><span class="field-error" id="p-client-err"><%= err('client_id') %></span><% } %>
+        </div>
+        <div class="field<%= err('status') !== '' ? ' has-error' : '' %>">
+          <label for="p-status">Status</label>
+          <select id="p-status" name="status"<%- err('status') !== '' ? ' aria-invalid="true" aria-describedby="p-status-err"' : '' %>>
+            <% Object.keys(statusOptions).forEach(function (key) { %>
+            <option value="<%= key %>"<%- key === currentStatus ? ' selected' : '' %>><%= statusOptions[key] %></option>
+            <% }); %>
+          </select>
+          <% if (err('status') !== '') { %><span class="field-error" id="p-status-err"><%= err('status') %></span><% } %>
+        </div>
+      </div>
+      <div class="field<%= err('description') !== '' ? ' has-error' : '' %>">
+        <label for="p-desc">Description <span class="muted">(optional)</span></label>
+        <textarea id="p-desc" name="description" rows="4" maxlength="5000"<%- err('description') !== '' ? ' aria-invalid="true" aria-describedby="p-desc-err"' : '' %>><%= val('description') %></textarea>
+        <% if (err('description') !== '') { %><span class="field-error" id="p-desc-err"><%= err('description') %></span><% } %>
+      </div>
+      <div class="row">
+        <button class="btn btn-primary" type="submit"><%= editing ? 'Save' : 'Create project' %></button>
+        <a class="btn" href="/admin/projects">Cancel</a>
+      </div>
+    </form>
+  </section>
+</main>

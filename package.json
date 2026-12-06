@@ -1,0 +1,22 @@
+{
+  "name": "kodeaura7-tracker",
+  "version": "2.0.0",
+  "description": "KodeAura7 client project tracker (Node.js + MySQL)",
+  "private": true,
+  "main": "server.js",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/",
+    "create-owner": "node scripts/create-owner.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "ejs": "^3.1.10",
+    "express": "^4.19.2",
+    "express-mysql-session": "^3.0.3",
+    "express-session": "^1.18.0",
+    "mysql2": "^3.11.0",
+    "nodemailer": "^6.9.14"
+  }
+}

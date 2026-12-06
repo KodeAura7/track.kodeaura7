@@ -1,0 +1,149 @@
+<%
+const isOwner = me.role === 'owner';
+const today = u.todayStr();
+const badgeClass = { todo: 'badge-todo', in_progress: 'badge-prog', waiting_on_client: 'badge-wait', done: 'badge-done' };
+const due = task.due_date;
+const overdue = due && due < today && task.status !== 'done';
+const assigneeId = task.assignee_user_id === null ? null : Number(task.assignee_user_id);
+const assigneeName = assigneeId === null ? 'Unassigned' : task.assignee_name + (assigneeId === Number(me.id) ? ' (you)' : '');
+const tid = task.id;
+
+// Assign buttons: owner -> client and -> me; client -> back to the owner. Never offer the current assignee.
+const assignButtons = [];
+if (can_assign) {
+  for (const o of assign_options) {
+    if (Number(o.id) === assigneeId) continue;
+    if (isOwner) {
+      if (o.role === 'client') assignButtons.push([o.id, 'Assign to ' + o.name]);
+      else if (Number(o.id) === Number(me.id)) assignButtons.push([o.id, 'Assign to me']);
+    } else if (o.role === 'owner') {
+      assignButtons.push([o.id, 'Hand back to KodeAura7']);
+      break; // one owner login: one button
+    }
+  }
+}
+%>
+<main class="container stack" id="main" data-task-page data-task-id="<%= tid %>" data-csrf="<%= csrfToken %>"
+      data-me="<%= me.id %>" data-my-role="<%= me.role %>">
+  <div class="breadcrumb">
+    <a href="/projects">Projects</a> / <a href="/projects/<%= task.project_id %>"><%= task.project_name %></a> / <%= task.title %>
+  </div>
+  <p class="back-link"><a href="/projects/<%= task.project_id %>">&larr; Back to <%= task.project_name %></a></p>
+
+  <div id="task-alert" class="alert alert-error" role="alert" hidden></div>
+  <div id="task-notice" class="alert alert-success" role="status" hidden></div>
+
+  <div class="task-layout">
+    <div class="stack">
+      <div class="panel stack">
+        <div class="row between">
+          <p class="muted flush">Project: <a href="/projects/<%= task.project_id %>"><%= task.project_name %></a></p>
+        </div>
+        <h1 id="task-title"><%= task.title %></h1>
+        <div><span class="badge <%= badgeClass[task.status] %>" id="task-badge"><%= status_label %></span></div>
+        <% if (task.description !== null && task.description.trim() !== '') { %>
+        <p class="wrap"><%- u.escapeHtml(task.description).replace(/\r\n|\r|\n/g, '<br>') %></p>
+        <% } else { %>
+        <p class="muted flush">No description.</p>
+        <% } %>
+
+        <% if (can_edit || can_change_status) { %>
+        <details class="edit-box" id="edit-form-box">
+          <summary class="btn btn-sm">Edit</summary>
+          <form id="edit-form" class="stack" method="post" action="/tasks/<%= tid %>" novalidate>
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <div class="alert alert-error" role="alert" data-form-error hidden></div>
+            <% if (can_edit) { %>
+            <div class="field" data-field="title">
+              <label for="et-title">Title</label>
+              <input class="input" id="et-title" name="title" maxlength="150" required value="<%= task.title %>">
+              <span class="field-error" data-error hidden></span>
+            </div>
+            <div class="field" data-field="description">
+              <label for="et-desc">Description</label>
+              <textarea id="et-desc" name="description" rows="4" placeholder="Add any details that will help."><%= task.description || '' %></textarea>
+              <span class="field-error" data-error hidden></span>
+            </div>
+            <div class="field" data-field="due_date">
+              <label for="et-due">Due date <span class="muted">(optional)</span></label>
+              <input class="input" type="date" id="et-due" name="due_date" value="<%= due || '' %>">
+              <span class="field-error" data-error hidden></span>
+            </div>
+            <% } %>
+            <% if (can_change_status) { %>
+            <div class="field" data-field="status">
+              <label for="et-status">Status</label>
+              <select id="et-status" name="status" data-current="<%= task.status %>">
+                <% Object.keys(statuses).forEach(function (key) { %>
+                <option value="<%= key %>"<%- key === task.status ? ' selected' : '' %>><%= statuses[key] %></option>
+                <% }); %>
+              </select>
+              <span class="field-error" data-error hidden></span>
+            </div>
+            <% } %>
+            <div class="row">
+              <% if (can_edit) { %><button type="submit" class="btn btn-primary">Save</button><% } %>
+              <button type="button" class="btn" id="edit-cancel">Cancel</button>
+            </div>
+          </form>
+          <% if (!can_edit) { %>
+          <noscript><p class="muted">Turn on JavaScript to change the status here.</p></noscript>
+          <% } %>
+        </details>
+        <% } %>
+      </div>
+
+      <section class="panel" aria-labelledby="cm">
+        <h2 class="panel-title" id="cm">Comments (<span id="comment-count"><%= comments.length %></span>)</h2>
+        <div class="stack">
+          <div id="comment-list" class="stack">
+            <% comments.forEach(function (c) { %>
+            <div class="comment">
+              <span class="avatar<%= c.author_role === 'owner' ? ' owner' : '' %>" aria-hidden="true"><%= u.initials(c.author_name) %></span>
+              <div class="comment-body">
+                <div class="comment-head"><strong><%= c.author_name %></strong><time datetime="<%= c.created_at.replace(' ', 'T') %>"><%= u.fmtTime(c.created_at) %></time></div>
+                <p><%- c.body_html %></p>
+              </div>
+            </div>
+            <% }); %>
+          </div>
+          <div class="empty-inline" id="no-comments"<%- comments.length ? ' hidden' : '' %>>
+            <strong>No comments yet</strong>
+            <p class="muted flush">Write the first comment below.</p>
+          </div>
+          <form id="comment-form" class="stack" method="post" action="/tasks/<%= tid %>/comments" novalidate>
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <div class="field" data-field="body">
+              <label for="c-body">Add a comment</label>
+              <textarea id="c-body" name="body" rows="3" maxlength="5000" placeholder="Write a comment..."></textarea>
+              <span class="field-error" data-error hidden></span>
+            </div>
+            <div><button class="btn btn-primary" type="submit">Post comment</button></div>
+          </form>
+        </div>
+      </section>
+    </div>
+
+    <aside class="panel side" aria-label="Task details">
+      <dl>
+        <div><dt>Status</dt><dd><span class="badge <%= badgeClass[task.status] %>"><%= status_label %></span></dd></div>
+        <div><dt>Assigned to</dt><dd><%= assigneeName %></dd></div>
+        <div><dt>Due date</dt><dd><% if (due) { %><span class="due<%= overdue ? ' overdue' : '' %>"><%= u.fmtDayYear(due) %><%= overdue ? ' (overdue)' : '' %></span><% } else { %><span class="muted">Not set</span><% } %></dd></div>
+        <% if (assignButtons.length) { %>
+        <div class="stack" id="assign-box">
+          <% assignButtons.forEach(function (b) { %>
+          <form method="post" action="/tasks/<%= tid %>/assign" data-assign-form>
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <input type="hidden" name="assignee_user_id" value="<%= b[0] %>">
+            <button type="submit" class="btn btn-block"><%= b[1] %></button>
+          </form>
+          <% }); %>
+          <span class="field-hint">The person it is assigned to gets an email.</span>
+        </div>
+        <% } %>
+        <div class="muted small">Added by <%= task.creator_name || 'KodeAura7' %></div>
+      </dl>
+    </aside>
+  </div>
+</main>
+<script src="/assets/js/task.js" defer></script>

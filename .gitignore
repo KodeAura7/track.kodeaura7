@@ -1,5 +1,8 @@
-# Real secrets and local files - never commit
-app/config.php
+node_modules/
+.env
+.env.*
+!.env.example
+storage/
 *.log
 .DS_Store
 dist/
