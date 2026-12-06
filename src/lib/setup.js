@@ -9,7 +9,7 @@ const { hashPassword } = require('./auth');
 const { validEmail } = require('./util');
 
 /** Result of the last start-up setup, shown (code only, no secrets) at /healthz. */
-const status = { state: 'pending', step: null, code: null };
+const status = { state: 'pending', step: null, code: null, message: null };
 
 async function ensureSchema() {
   const sql = fs.readFileSync(path.join(config.root, 'sql', 'schema.sql'), 'utf8')
@@ -43,7 +43,7 @@ async function runSetup() {
     await ensureOwner();
     status.state = 'ok'; status.step = null;
   } catch (e) {
-    status.state = 'failed'; status.code = e.code || e.name || 'ERROR';
+    status.state = 'failed'; status.code = e.code || e.name || 'ERROR'; status.message = String(e.message).slice(0, 300);
     console.error(`[tracker] Setup failed at "${status.step}": ${e.code || ''} ${e.message}`);
     console.error('[tracker] Check DB_HOST, DB_NAME, DB_USER, DB_PASS and that the database user has all privileges.');
   }

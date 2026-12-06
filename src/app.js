@@ -63,9 +63,23 @@ function createApp({ sessionStore } = {}) {
 
   // ---- health check: set-up state and database reachability only (no secrets, no data)
   app.get('/healthz', wrap(async (req, res) => {
-    let database = 'ok';
-    try { await db.query('SELECT 1'); } catch (e) { database = e.code || 'error'; }
-    res.status(database === 'ok' ? 200 : 503).json({ ok: database === 'ok', database, setup: setup.status.state, step: setup.status.step, code: setup.status.code });
+    let database = 'ok'; let dbMessage = null;
+    try { await db.query('SELECT 1'); } catch (e) { database = e.code || 'error'; dbMessage = String(e.message).slice(0, 300); }
+    const out = { ok: database === 'ok', database, setup: setup.status.state, step: setup.status.step, code: setup.status.code };
+    // Detail view for the owner: ?key=<first 8 characters of SESSION_SECRET>. Masked settings only, never the password.
+    const key = typeof req.query.key === 'string' ? req.query.key : '';
+    if (config.sessionSecret && key.length === 8 && auth.safeEqual(key, config.sessionSecret.slice(0, 8))) {
+      const mask = (v) => (v ? `${v.slice(0, 5)}...(${v.length} chars)` : '(empty)');
+      out.detail = {
+        mysqlMessage: dbMessage || setup.status.message,
+        node: process.version, host: config.db.host, port: config.db.port, socket: config.db.socketPath || null,
+        database: mask(config.db.database), user: mask(config.db.user),
+        passwordLength: config.db.password.length,
+        passwordHasEdgeSpace: config.db.password !== config.db.password.trim(),
+        userHasEdgeSpace: config.db.user !== config.db.user.trim(),
+      };
+    }
+    res.status(database === 'ok' ? 200 : 503).json(out);
   }));
 
   // ---- static files (no directory listing, no dotfiles)
