@@ -10,6 +10,7 @@ const util = require('./lib/util');
 const tasks = require('./lib/tasks');
 const admin = require('./lib/admin');
 const setup = require('./lib/setup');
+const activity = require('./lib/activity');
 
 const SESSION_LIFETIME_MS = 8 * 60 * 60 * 1000; // 8 hours
 
@@ -119,6 +120,22 @@ function createApp({ sessionStore } = {}) {
       req.session.startedAt = Date.now();
       req.session.csrf = crypto.randomBytes(32).toString('hex');
     }
+    // "Opened the portal": the first page of a visit (or after 30 quiet minutes).
+    const now = Date.now();
+    if (req.user && req.method === 'GET' && !req.path.startsWith('/api/') && req.path !== '/healthz') {
+      if (!req.session.lastSeen || now - req.session.lastSeen > 30 * 60 * 1000) {
+        await activity.log(req, 'access', 'portal_opened', `Opened the portal (${req.path})`);
+      }
+      if (!req.session.lastSeen || now - req.session.lastSeen > 60 * 1000) req.session.lastSeen = now;
+    }
+    /** True the first time a page is viewed within 10 minutes (so refreshing does not flood the log). */
+    req.viewOnce = (key) => {
+      const seen = req.session.views = req.session.views || {};
+      for (const k of Object.keys(seen)) if (now - seen[k] > 600000) delete seen[k];
+      if (seen[key]) return false;
+      seen[key] = now;
+      return true;
+    };
     res.locals.csrfToken = req.session.csrf;
     res.locals.me = req.user;
     res.locals.path = req.path;
@@ -169,7 +186,15 @@ function createApp({ sessionStore } = {}) {
     const bad = auth.validLoginInput(email, password);
     if (bad) return show(bad, 422, bad !== 'Please enter your email.');
     const result = await auth.attemptLogin(email, password, String(req.ip || '0.0.0.0').slice(0, 45));
-    if (result.ok) { await auth.loginUser(req, result.user); return redirect(res, '/projects'); }
+    if (result.ok) {
+      await auth.loginUser(req, result.user);
+      req.session.lastSeen = Date.now();
+      await activity.log(req, 'access', 'login', 'Signed in', { user: result.user });
+      return redirect(res, '/projects');
+    }
+    await activity.log(req, 'access', result.reason === 'blocked' ? 'login_blocked' : 'login_failed',
+      result.reason === 'blocked' ? `Sign-in blocked (too many tries) for ${email}`
+        : result.reason === 'deactivated' ? `Sign-in refused: deactivated account ${email}` : `Wrong email or password for ${email}`, { label: email });
     const messages = {
       blocked: ['Too many tries. Please wait a few minutes and try again.', 429],
       deactivated: ['This account has been switched off. Please contact KodeAura7 to get access again.', 403],
@@ -180,6 +205,7 @@ function createApp({ sessionStore } = {}) {
   }));
 
   app.post('/logout', wrap(async (req, res) => {
+    if (req.user) await activity.log(req, 'access', 'logout', 'Signed out');
     await new Promise((r) => req.session.regenerate(r)); // old session is gone; the new one only carries the notice
     req.session.flash = 'You have been signed out.';
     req.session.startedAt = Date.now();
@@ -193,15 +219,21 @@ function createApp({ sessionStore } = {}) {
   app.get('/admin/clients', requireOwner, wrap(async (req, res) =>
     res.view('admin/clients', { title: 'Clients', tab: 'clients', clients: await admin.listClients(), ...flashPull(req) })));
 
-  app.get('/admin/clients/new', requireOwner, (req, res) =>
-    res.view('admin/client_form', { title: 'Add client', client: null, errors: {}, old: {}, ...flashPull(req) }));
+  app.get('/admin/clients/new', requireOwner, wrap(async (req, res) =>
+    res.view('admin/client_form', {
+      title: 'Add client', client: null, errors: {}, old: { project_ids: util.str(req.query.project_id) ? [util.str(req.query.project_id)] : [] },
+      projects: await admin.listProjects(), ...flashPull(req),
+    })));
 
   app.post('/admin/clients', requireOwner, wrap(async (req, res) => {
     const r = await admin.createClient(body(req));
     if (!r.ok) {
       const old = { ...body(req) }; delete old.password; // never echo a password back
-      return res.view('admin/client_form', { title: 'Add client', client: null, errors: r.errors, old, ...flashPull(req) }, 422);
+      return res.view('admin/client_form', {
+        title: 'Add client', client: null, errors: r.errors, old, projects: await admin.listProjects(), ...flashPull(req),
+      }, 422);
     }
+    await activity.log(req, 'change', 'client_created', `Added client ${r.client.name} (${r.client.email})${r.projects.length ? ' to ' + r.projects.join(', ') : ''}`);
     flashSet(req, 'notice', clientMsg('Client added. {client_name} can now sign in with the email and password you set.', r.client));
     return redirect(res, '/admin/clients');
   }));
@@ -209,7 +241,9 @@ function createApp({ sessionStore } = {}) {
   app.get('/admin/clients/:id(\\d{1,9})/edit', requireOwner, wrap(async (req, res) => {
     const client = await admin.findClient(id(req));
     if (!client) return notFound(req, res);
-    return res.view('admin/client_form', { title: 'Edit client', client, errors: {}, old: client, ...flashPull(req) });
+    return res.view('admin/client_form', {
+      title: 'Edit client', client, errors: {}, old: client, projects: await admin.listProjects(), ...flashPull(req),
+    });
   }));
 
   app.post('/admin/clients/:id(\\d{1,9})', requireOwner, wrap(async (req, res) => {
@@ -217,8 +251,18 @@ function createApp({ sessionStore } = {}) {
     if (r === null) return notFound(req, res);
     if (!r.ok) {
       return res.view('admin/client_form', {
-        title: 'Edit client', client: await admin.findClient(id(req)), errors: r.errors, old: body(req), ...flashPull(req),
+        title: 'Edit client', client: await admin.findClient(id(req)), errors: r.errors, old: body(req),
+        projects: await admin.listProjects(), ...flashPull(req),
       }, 422);
+    }
+    {
+      const changes = [];
+      const was = r.before; const now = r.client;
+      if (was.name !== now.name) changes.push(`name "${was.name}" -> "${now.name}"`);
+      if ((was.company || '') !== (now.company || '')) changes.push('company');
+      if (was.email !== now.email) changes.push(`email ${was.email} -> ${now.email}`);
+      if (r.projects) changes.push(`projects: ${r.projects.join(', ') || 'none'}`);
+      await activity.log(req, 'change', 'client_updated', `Edited client ${now.name}${changes.length ? ': ' + changes.join('; ') : ''}`);
     }
     flashSet(req, 'notice', 'Client details saved.');
     return redirect(res, '/admin/clients');
@@ -228,6 +272,7 @@ function createApp({ sessionStore } = {}) {
     const r = await admin.resetClientPassword(id(req), util.str(body(req).password));
     if (r === null) return notFound(req, res);
     if (!r.ok) { flashSet(req, 'error', Object.values(r.errors)[0]); return redirect(res, `/admin/clients/${id(req)}/edit`); }
+    await activity.log(req, 'change', 'client_password_reset', `Reset the password of ${r.client.name}`);
     flashSet(req, 'notice', clientMsg('Password changed. Please share the new password with {client_name}.', r.client));
     return redirect(res, '/admin/clients');
   }));
@@ -236,6 +281,7 @@ function createApp({ sessionStore } = {}) {
     const r = await admin.setClientActive(id(req), active, Number(req.user.id));
     if (r === null) return notFound(req, res);
     if (!r.ok) { flashSet(req, 'error', Object.values(r.errors)[0]); return redirect(res, '/admin/clients'); }
+    await activity.log(req, 'change', active ? 'client_reactivated' : 'client_deactivated', `${active ? 'Reactivated' : 'Deactivated'} client ${r.client.name}`);
     flashSet(req, 'notice', clientMsg(active ? '{client_name} can sign in again.' : '{client_name} has been deactivated.', r.client));
     return redirect(res, '/admin/clients');
   });
@@ -248,6 +294,7 @@ function createApp({ sessionStore } = {}) {
     const r = await admin.setCanCreateTasks(id(req), allowed);
     if (r === null) return notFound(req, res);
     if (!r.ok) { flashSet(req, 'error', Object.values(r.errors)[0]); return redirect(res, '/admin/clients'); }
+    await activity.log(req, 'change', 'client_permission', `${allowed ? 'Allowed' : 'Stopped'} ${r.client.name} creating tasks`);
     flashSet(req, 'notice', clientMsg(allowed ? '{client_name} can now create tasks.' : '{client_name} can no longer create tasks.', r.client));
     return redirect(res, '/admin/clients');
   }));
@@ -258,7 +305,7 @@ function createApp({ sessionStore } = {}) {
   app.get('/admin/projects/new', requireOwner, wrap(async (req, res) =>
     res.view('admin/project_form', {
       title: 'New project', project: null, clients: await admin.listClients(), errors: {},
-      old: { client_id: util.str(req.query.client_id), status: 'active' }, ...flashPull(req),
+      old: { client_ids: util.str(req.query.client_id) ? [util.str(req.query.client_id)] : [], status: 'active' }, ...flashPull(req),
     })));
 
   app.post('/admin/projects', requireOwner, wrap(async (req, res) => {
@@ -268,7 +315,8 @@ function createApp({ sessionStore } = {}) {
         title: 'New project', project: null, clients: await admin.listClients(), errors: r.errors, old: body(req), ...flashPull(req),
       }, 422);
     }
-    flashSet(req, 'notice', clientMsg('Project created and linked to {client_name}.', r.client));
+    await activity.log(req, 'change', 'project_created', `Created project "${r.project.name}" for ${r.clients.join(', ')}`, { projectId: r.id });
+    flashSet(req, 'notice', `Project created and linked to ${r.clients.join(', ')}.`);
     return redirect(res, '/admin/projects');
   }));
 
@@ -289,8 +337,26 @@ function createApp({ sessionStore } = {}) {
         errors: r.errors, old: body(req), ...flashPull(req),
       }, 422);
     }
+    {
+      const changes = []; const was = r.before; const now = r.project;
+      if (was.name !== now.name) changes.push(`name "${was.name}" -> "${now.name}"`);
+      if (was.status !== now.status) changes.push(`status ${was.status} -> ${now.status}`);
+      if ((was.description || '') !== (now.description || '')) changes.push('description');
+      if (was.client_name !== r.clients.join(', ')) changes.push(`clients: ${r.clients.join(', ')}`);
+      await activity.log(req, 'change', 'project_updated', `Edited project "${now.name}"${changes.length ? ': ' + changes.join('; ') : ''}`, { projectId: id(req) });
+    }
     flashSet(req, 'notice', 'Project saved.');
     return redirect(res, '/admin/projects');
+  }));
+
+  app.get('/admin/activity', requireOwner, wrap(async (req, res) => {
+    const userId = util.toInt(util.str(req.query.user)) || null;
+    const category = activity.CATEGORIES[util.str(req.query.type)] ? util.str(req.query.type) : '';
+    const data = await activity.list({ userId, category, page: util.toInt(util.str(req.query.page)) || 1 });
+    return res.view('admin/activity', {
+      title: 'Activity', tab: 'activity', ...data, users: await activity.logUsers(), categories: activity.CATEGORIES,
+      filter: { user: userId ? String(userId) : '', type: category }, ...flashPull(req),
+    });
   }));
 
   // ---- projects, board, tasks, comments. Each route serves the page flow and the JSON twin under /api.
@@ -324,7 +390,8 @@ function createApp({ sessionStore } = {}) {
     const b = await tasks.board(req.user, id(req));
     if (!b) return respondFailure(req, res, tasks.fail('not_found'), '/projects');
     if (wantsJson(req)) return res.json({ ok: true, ...b });
-    const assignees = b.can_create_tasks ? await tasks.assignOptions(await tasks.freshUser(req.user), b.project.client_id) : [];
+    const assignees = b.can_create_tasks ? await tasks.assignOptions(await tasks.freshUser(req.user), b.project.id) : [];
+    if (req.viewOnce(`p${b.project.id}`)) await activity.log(req, 'view', 'view_project', `Opened project "${b.project.name}"`, { projectId: b.project.id });
     return res.view('projects/board', {
       title: b.project.name, board: b, statuses: tasks.TASK_STATUS_LABELS, assignees,
       view: req.query.view === 'list' ? 'list' : 'board', forcedView: req.query.view !== undefined, ...flashPull(req),
@@ -334,12 +401,15 @@ function createApp({ sessionStore } = {}) {
   app.post(both('/projects/:id(\\d{1,9})/tasks'), requireLogin, wrap(async (req, res) => {
     const r = await tasks.create(req.user, id(req), body(req));
     if (!r.ok) return respondFailure(req, res, r, `/projects/${id(req)}`);
+    await activity.log(req, 'change', 'task_created', `Created task "${r.task.title}" in "${r.task.project_name}"${r.task.assignee_name ? ` (assigned to ${r.task.assignee_name})` : ''}`,
+      { projectId: r.task.project_id, taskId: r.id });
     return respondSuccess(req, res, { task: r.task }, 'Task added.', `/tasks/${r.id}`, 201);
   }));
 
   app.post('/api/projects/:id(\\d{1,9})/tasks/import', requireLogin, wrap(async (req, res) => {
     const r = await tasks.importTasks(req.user, id(req), body(req).content);
     if (!r.ok) return respondFailure(req, res, r, `/projects/${id(req)}`);
+    await activity.log(req, 'change', 'tasks_imported', `Imported ${r.imported} task${r.imported === 1 ? '' : 's'} from a file${r.skipped.length ? ` (${r.skipped.length} skipped)` : ''}`, { projectId: id(req) });
     return res.status(201).json({ ok: true, imported: r.imported, skipped: r.skipped });
   }));
 
@@ -347,24 +417,45 @@ function createApp({ sessionStore } = {}) {
     const d = await tasks.detail(req.user, id(req));
     if (!d) return respondFailure(req, res, tasks.fail('not_found'), '/projects');
     if (wantsJson(req)) return res.json({ ok: true, ...d });
+    if (req.viewOnce(`t${d.task.id}`)) await activity.log(req, 'view', 'view_task', `Opened task "${d.task.title}" in "${d.task.project_name}"`, { projectId: d.task.project_id, taskId: d.task.id });
     return res.view('tasks/show', { title: d.task.title, statuses: tasks.TASK_STATUS_LABELS, ...d, ...flashPull(req) });
   }));
 
   app.post(both('/tasks/:id(\\d{1,9})'), requireLogin, wrap(async (req, res) => {
+    const me = await tasks.freshUser(req.user);
+    const before = me ? await tasks.find(me, id(req)) : null;
     const r = await tasks.update(req.user, id(req), body(req));
     if (!r.ok) return respondFailure(req, res, r, `/tasks/${id(req)}`);
+    if (before) {
+      const cut = (v) => { const t = String(v == null ? '' : v); return t.length > 60 ? `${t.slice(0, 60)}...` : t; };
+      const ch = [];
+      if (before.title !== r.task.title) ch.push(`title "${cut(before.title)}" -> "${cut(r.task.title)}"`);
+      if ((before.description || '') !== (r.task.description || '')) ch.push('description');
+      if ((before.due_date || '') !== (r.task.due_date || '')) ch.push(`due date ${before.due_date || 'none'} -> ${r.task.due_date || 'none'}`);
+      if (ch.length) await activity.log(req, 'change', 'task_updated', `Edited task "${cut(r.task.title)}": ${ch.join('; ')}`, { projectId: r.task.project_id, taskId: r.task.id });
+    }
     return respondSuccess(req, res, { task: r.task }, 'Changes saved.', `/tasks/${id(req)}`);
   }));
 
   app.post(both('/tasks/:id(\\d{1,9})/status'), requireLogin, wrap(async (req, res) => {
+    const me = await tasks.freshUser(req.user);
+    const before = me ? await tasks.find(me, id(req)) : null;
     const r = await tasks.setStatus(req.user, id(req), body(req).status, body(req).position);
     if (!r.ok) return respondFailure(req, res, r, `/tasks/${id(req)}`);
+    if (before && before.status !== r.task.status) {
+      await activity.log(req, 'change', 'task_status', `Moved "${r.task.title}" from ${tasks.TASK_STATUS_LABELS[before.status]} to ${tasks.TASK_STATUS_LABELS[r.task.status]}`,
+        { projectId: r.task.project_id, taskId: r.task.id });
+    }
     return respondSuccess(req, res, { task: r.task }, `Moved to ${tasks.TASK_STATUS_LABELS[r.task.status]}.`, `/tasks/${id(req)}`);
   }));
 
   app.post(both('/tasks/:id(\\d{1,9})/assign'), requireLogin, wrap(async (req, res) => {
     const r = await tasks.assign(req.user, id(req), body(req).assignee_user_id);
     if (!r.ok) return respondFailure(req, res, r, `/tasks/${id(req)}`);
+    if (r.changed) {
+      await activity.log(req, 'change', 'task_assigned', r.task.assignee_name ? `Assigned "${r.task.title}" to ${r.task.assignee_name}` : `Unassigned "${r.task.title}"`,
+        { projectId: r.task.project_id, taskId: r.task.id });
+    }
     const name = r.task.assignee_name;
     let notice;
     if (req.user.role === 'client') notice = "Handed back to KodeAura7. We've let them know by email.";
@@ -381,6 +472,11 @@ function createApp({ sessionStore } = {}) {
   app.post(both('/tasks/:id(\\d{1,9})/comments'), requireLogin, wrap(async (req, res) => {
     const r = await tasks.commentAdd(req.user, id(req), body(req).body);
     if (!r.ok) return respondFailure(req, res, r, `/tasks/${id(req)}`);
+    {
+      const t = await tasks.find(await tasks.freshUser(req.user), id(req));
+      const text = r.comment.body.length > 120 ? `${r.comment.body.slice(0, 120)}...` : r.comment.body;
+      await activity.log(req, 'change', 'comment_added', `Commented on "${t ? t.title : 'a task'}": ${text}`, { projectId: t && t.project_id, taskId: id(req) });
+    }
     return respondSuccess(req, res, { comment: r.comment }, 'Comment posted.', `/tasks/${id(req)}`, 201);
   }));
 

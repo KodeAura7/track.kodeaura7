@@ -12,7 +12,7 @@ const isOverdue = (t) => t.due_date && t.due_date < today && t.status !== 'done'
 %>
 <% function assigneeHtml(t) {
     if (t.assignee_user_id === null) { %><span class="assignee muted"><span class="avatar unassigned" aria-hidden="true">–</span>Unassigned</span><% return; }
-    const isClient = Number(t.assignee_user_id) === Number(project.client_id); %><span class="assignee"><span class="avatar<%= isClient ? '' : ' owner' %>" aria-hidden="true"><%= u.initials(t.assignee_name) %></span><%= t.assignee_name %></span><%
+    const isClient = t.assignee_role === 'client'; %><span class="assignee"><span class="avatar<%= isClient ? '' : ' owner' %>" aria-hidden="true"><%= u.initials(t.assignee_name) %></span><%= t.assignee_name %></span><%
 } %>
 <% function dueHtml(t) {
     if (!t.due_date) { %><span class="due" data-due="">No date</span><% return; }
@@ -158,7 +158,8 @@ const isOverdue = (t) => t.due_date && t.due_date < today && t.status !== 'done'
   <div id="import-form" class="stack">
     <p class="muted flush">Choose a CSV file (you can save one from Excel or Google Sheets) or a JSON file. Columns we read:
       <strong>Title</strong> (required), Description, Status, Due date, Assignee.</p>
-    <p class="flush"><a href="/assets/import-template.csv" download>Download the template</a></p>
+    <p class="flush"><a href="/assets/import-template.csv" download>Download the template</a> &middot;
+      <a href="/assets/import-sample.csv" download>Download a sample file with dummy data</a></p>
     <div class="alert alert-error" role="alert" id="import-error" hidden></div>
     <div class="field">
       <label for="import-file">File</label>

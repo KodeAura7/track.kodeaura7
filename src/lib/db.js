@@ -17,6 +17,8 @@ function getPool() {
       waitForConnections: true,
       connectionLimit: 10,
     });
+    // Every connection works in UTC, so stored times are unambiguous.
+    pool.pool.on('connection', (c) => c.query("SET time_zone = '+00:00'"));
   }
   return pool;
 }

@@ -267,3 +267,20 @@ progress.progress::-moz-progress-bar { background: var(--accent); }
   .seg a { min-width: var(--tap); justify-content: center; }
   .pw-toggle { min-width: var(--tap); }
 }
+
+/* Tick-lists (clients of a project, projects of a client) */
+.check-field { border: 0; padding: 0; margin: 0; min-width: 0; }
+.check-field legend { padding: 0; margin-bottom: var(--sp-2); font-weight: var(--fw-medium); }
+.check-list { display: grid; gap: var(--sp-2); max-height: 15rem; overflow-y: auto; padding: var(--sp-3); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); }
+.check { display: flex; align-items: flex-start; gap: var(--sp-3); cursor: pointer; min-height: 28px; }
+.check input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
+.check-field.has-error .check-list { border-color: var(--danger, #b42318); }
+
+/* Activity page */
+.filter-row { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: end; }
+.filter-row .field { min-width: 11rem; }
+.pager { display: flex; gap: var(--sp-3); align-items: center; justify-content: space-between; }
+.activity-time { white-space: nowrap; }
+.badge-access { background: var(--accent-soft); color: var(--accent); }
+.badge-view { background: #eef0f3; color: #475467; }
+.badge-change { background: #fff4e5; color: #9a5b00; }

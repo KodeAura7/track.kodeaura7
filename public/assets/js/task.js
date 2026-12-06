@@ -149,8 +149,8 @@
     var body = el('div', 'comment-body');
     var head = el('div', 'comment-head');
     head.appendChild(el('strong', '', c.author_name));
-    var t = el('time', '', fmt(c.created_at));
-    t.setAttribute('datetime', String(c.created_at).replace(' ', 'T'));
+    var t = el('time', '', c.time_label || fmt(c.created_at));
+    t.setAttribute('datetime', String(c.created_at).replace(' ', 'T') + 'Z');
     head.appendChild(t);
     var p = el('p');
     p.innerHTML = c.body_html; // server-escaped, newlines already <br>

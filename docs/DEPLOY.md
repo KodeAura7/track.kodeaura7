@@ -35,6 +35,7 @@ Set these in the app's **Environment variables** screen (names exactly as shown)
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` | `smtp.hostinger.com` / `465` / `ssl` |
 | `SMTP_USER`, `SMTP_PASS` | the mailbox, e.g. `noreply@kodeaura7.in` |
 | `MAIL_FROM`, `MAIL_FROM_NAME` | same mailbox, `KodeAura7 Tracker` |
+| `TIMEZONE` | optional, shown time zone for the Activity log and comments (default `Asia/Kolkata`) |
 
 `PORT` is set by Hostinger; do not set it yourself. For staging, use a different database and mailbox password if you can, and consider `MAIL_MODE=log` so test emails do not reach real people.
 

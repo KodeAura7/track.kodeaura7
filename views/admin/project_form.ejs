@@ -25,18 +25,6 @@ const currentStatus = val('status') !== '' ? val('status') : 'active';
                  <%- err('name') !== '' ? 'aria-invalid="true" aria-describedby="p-name-err" autofocus' : '' %>>
           <% if (err('name') !== '') { %><span class="field-error" id="p-name-err"><%= err('name') %></span><% } %>
         </div>
-        <div class="field<%= err('client_id') !== '' ? ' has-error' : '' %>">
-          <label for="p-client">Client</label>
-          <select id="p-client" name="client_id" required<%- err('client_id') !== '' ? ' aria-invalid="true" aria-describedby="p-client-err"' : '' %>>
-            <option value="">Select a client...</option>
-            <% clients.forEach(function (c) { %>
-            <option value="<%= c.id %>"<%- String(c.id) === val('client_id') ? ' selected' : '' %>>
-              <%= c.name + (c.company ? ' (' + c.company + ')' : '') + (Number(c.is_active) === 1 ? '' : ' - deactivated') %>
-            </option>
-            <% }); %>
-          </select>
-          <% if (err('client_id') !== '') { %><span class="field-error" id="p-client-err"><%= err('client_id') %></span><% } %>
-        </div>
         <div class="field<%= err('status') !== '' ? ' has-error' : '' %>">
           <label for="p-status">Status</label>
           <select id="p-status" name="status"<%- err('status') !== '' ? ' aria-invalid="true" aria-describedby="p-status-err"' : '' %>>
@@ -47,6 +35,19 @@ const currentStatus = val('status') !== '' ? val('status') : 'active';
           <% if (err('status') !== '') { %><span class="field-error" id="p-status-err"><%= err('status') %></span><% } %>
         </div>
       </div>
+      <fieldset class="field check-field<%= err('client_ids') !== '' ? ' has-error' : '' %>">
+        <legend>Clients</legend>
+        <input type="hidden" name="clients_present" value="1">
+        <% const chosenClients = [].concat(old.client_ids === undefined ? (old.client_id === undefined ? [] : [old.client_id]) : old.client_ids).map(String); %>
+        <div class="check-list">
+          <% clients.forEach(function (c) { %>
+          <label class="check"><input type="checkbox" name="client_ids" value="<%= c.id %>"<%- chosenClients.includes(String(c.id)) ? ' checked' : '' %>>
+            <span><%= c.name %><% if (c.company) { %> <span class="muted small">(<%= c.company %>)</span><% } %><%= Number(c.is_active) === 1 ? '' : ' - deactivated' %></span></label>
+          <% }); %>
+        </div>
+        <span class="field-hint">Tick every client who should see this project. They all share its board.</span>
+        <% if (err('client_ids') !== '') { %><span class="field-error" id="p-client-err"><%= err('client_ids') %></span><% } %>
+      </fieldset>
       <div class="field<%= err('description') !== '' ? ' has-error' : '' %>">
         <label for="p-desc">Description <span class="muted">(optional)</span></label>
         <textarea id="p-desc" name="description" rows="4" maxlength="5000"<%- err('description') !== '' ? ' aria-invalid="true" aria-describedby="p-desc-err"' : '' %>><%= val('description') %></textarea>

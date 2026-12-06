@@ -16,9 +16,10 @@ CREATE TABLE IF NOT EXISTS users (
   KEY idx_users_role (role)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- projects.client_id is legacy (one client per project): clients now live in project_clients.
 CREATE TABLE IF NOT EXISTS projects (
   id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  client_id   INT UNSIGNED NOT NULL,
+  client_id   INT UNSIGNED NULL,
   name        VARCHAR(190) NOT NULL,
   description TEXT NULL,
   status      ENUM('active','on_hold','completed','archived') NOT NULL DEFAULT 'active',
@@ -83,4 +84,35 @@ CREATE TABLE IF NOT EXISTS login_attempts (
   PRIMARY KEY (id),
   KEY idx_login_attempts_email (email, attempted_at),
   KEY idx_login_attempts_ip (ip, attempted_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Which clients belong to which project (a project can have several clients, a client several projects).
+CREATE TABLE IF NOT EXISTS project_clients (
+  project_id INT UNSIGNED NOT NULL,
+  client_id  INT UNSIGNED NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (project_id, client_id),
+  KEY idx_pc_client (client_id),
+  CONSTRAINT fk_pc_project FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE,
+  CONSTRAINT fk_pc_client  FOREIGN KEY (client_id)  REFERENCES users (id)    ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Who did what and when: sign-ins, portal visits, page views and every change. Times are stored in UTC.
+CREATE TABLE IF NOT EXISTS activity_log (
+  id         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  user_id    INT UNSIGNED NULL,
+  user_name  VARCHAR(190) NOT NULL,
+  user_role  VARCHAR(10) NULL,
+  category   VARCHAR(10) NOT NULL,
+  action     VARCHAR(40) NOT NULL,
+  summary    VARCHAR(600) NOT NULL,
+  project_id INT UNSIGNED NULL,
+  task_id    INT UNSIGNED NULL,
+  ip         VARCHAR(45) NULL,
+  user_agent VARCHAR(255) NULL,
+  PRIMARY KEY (id),
+  KEY idx_activity_created (created_at),
+  KEY idx_activity_user (user_id, created_at),
+  KEY idx_activity_cat (category, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

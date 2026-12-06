@@ -13,6 +13,7 @@ const { canAccessProject } = require('./access');
 const mailer = require('./mailer');
 const { len, toInt, parseDate, escapeHtml } = require('./util');
 const importer = require('./importer');
+const { fmtTime } = require('./util');
 
 const TASK_STATUSES = ['todo', 'in_progress', 'waiting_on_client', 'done'];
 const TASK_STATUS_LABELS = { todo: 'To Do', in_progress: 'In Progress', waiting_on_client: 'Waiting on Client', done: 'Done' };
@@ -23,7 +24,7 @@ const COMMENT_MAX = 5000;
 const MSG_FORBIDDEN = "You can't make this change.";
 const MSG_NO_CREATE = "You can't add tasks yourself right now. Please ask KodeAura7 to add it for you.";
 const MSG_FAILED = "We couldn't save your changes. Please try again.";
-const MSG_BAD_ASSIGNEE = "Please choose the owner or this project's client.";
+const MSG_BAD_ASSIGNEE = "Please choose the owner or one of this project's clients.";
 
 function fail(code, errors = {}) {
   if (code === 'forbidden' && !Object.keys(errors).length) errors = { _form: MSG_FORBIDDEN };
@@ -40,18 +41,21 @@ async function freshUser(user) {
 
 // ---------------------------------------------------------------- projects
 
+/** Comma-separated names of a project's clients (for display). Uses the outer alias p. */
+const CLIENT_NAMES_SQL = `(SELECT GROUP_CONCAT(cu.name ORDER BY cu.name SEPARATOR ', ') FROM project_clients cpc JOIN users cu ON cu.id = cpc.client_id WHERE cpc.project_id = p.id)`;
+
 /** Owner: every project. Client: only projects linked to them. Includes task counts for progress. */
 async function projectsForUser(user) {
   const me = await freshUser(user);
   if (!me) return [];
-  let sql = `SELECT p.id, p.client_id, p.name, p.description, p.status, p.created_at,
-                    u.name AS client_name, u.company AS client_company,
+  let sql = `SELECT p.id, p.name, p.description, p.status, p.created_at,
+                    ${CLIENT_NAMES_SQL} AS client_name,
                     (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id) AS task_count,
                     (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.status = 'done') AS done_count,
                     (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.status = 'waiting_on_client') AS wait_count
-               FROM projects p JOIN users u ON u.id = p.client_id`;
+               FROM projects p`;
   const params = [];
-  if (me.role === 'client') { sql += ' WHERE p.client_id = ?'; params.push(Number(me.id)); }
+  if (me.role === 'client') { sql += ' WHERE EXISTS (SELECT 1 FROM project_clients pc WHERE pc.project_id = p.id AND pc.client_id = ?)'; params.push(Number(me.id)); }
   sql += ' ORDER BY p.created_at DESC, p.id DESC';
   const rows = await db.query(sql, params);
   return rows.map((r) => ({ ...r, task_count: Number(r.task_count), done_count: Number(r.done_count), wait_count: Number(r.wait_count) }));
@@ -75,11 +79,10 @@ async function board(user, projectId) {
   const me = await freshUser(user);
   if (!me || !(await canAccessProject(me, projectId))) return null;
   const project = await db.one(
-    `SELECT p.id, p.client_id, p.name, p.description, p.status, u.name AS client_name
-       FROM projects p JOIN users u ON u.id = p.client_id WHERE p.id = ?`, [projectId]);
+    `SELECT p.id, p.name, p.description, p.status, ${CLIENT_NAMES_SQL} AS client_name FROM projects p WHERE p.id = ?`, [projectId]);
   if (!project) return null;
   const rows = await db.query(
-    `SELECT t.id, t.project_id, t.title, t.status, t.assignee_user_id, a.name AS assignee_name,
+    `SELECT t.id, t.project_id, t.title, t.status, t.assignee_user_id, a.name AS assignee_name, a.role AS assignee_role,
             t.due_date, t.position, t.created_by,
             (SELECT COUNT(*) FROM comments c WHERE c.task_id = t.id) AS comment_count
        FROM tasks t LEFT JOIN users a ON a.id = t.assignee_user_id
@@ -101,11 +104,10 @@ async function find(me, taskId) {
   const row = await db.one(
     `SELECT t.id, t.project_id, t.title, t.description, t.status, t.assignee_user_id, t.created_by,
             t.due_date, t.position, t.created_at, t.updated_at,
-            p.name AS project_name, p.client_id AS project_client_id, c.name AS client_name,
+            p.name AS project_name, ${CLIENT_NAMES_SQL} AS client_name,
             a.name AS assignee_name, cr.name AS creator_name
        FROM tasks t
        JOIN projects p ON p.id = t.project_id
-       JOIN users c ON c.id = p.client_id
        LEFT JOIN users a ON a.id = t.assignee_user_id
        LEFT JOIN users cr ON cr.id = t.created_by
       WHERE t.id = ?`, [taskId]);
@@ -113,19 +115,24 @@ async function find(me, taskId) {
   return row;
 }
 
-/** People this user may assign this task to: the owner, plus the project's client (owner only). */
-async function assignOptions(me, projectClientId) {
+/** The project's active clients. */
+const projectClients = (projectId) => db.query(
+  `SELECT u.id, u.name, u.email, u.role FROM project_clients pc JOIN users u ON u.id = pc.client_id
+    WHERE pc.project_id = ? AND u.is_active = 1 ORDER BY u.name, u.id`, [Number(projectId)]);
+
+/** People this user may assign a task in this project to: the owner, plus the project's clients (owner only). */
+async function assignOptions(me, projectId) {
   const owners = await db.query("SELECT id, name, role FROM users WHERE role = 'owner' AND is_active = 1 ORDER BY id");
   if (me.role === 'client') return owners;
-  const client = await db.one("SELECT id, name, role FROM users WHERE id = ? AND role = 'client' AND is_active = 1", [Number(projectClientId)]);
-  return client ? [...owners, client] : owners;
+  return [...owners, ...(await projectClients(projectId))];
 }
 
 /** [code, message] when assigneeId is not allowed for this actor and project; null when fine. */
-async function assigneeError(me, projectClientId, assigneeId) {
+async function assigneeError(me, projectId, assigneeId) {
   const target = await db.one('SELECT id, role, is_active FROM users WHERE id = ?', [assigneeId]);
   const isOwner = !!target && target.role === 'owner';
-  const isProjectClient = !!target && target.role === 'client' && Number(target.id) === Number(projectClientId);
+  const isProjectClient = !!target && target.role === 'client'
+    && !!(await db.one('SELECT 1 FROM project_clients WHERE project_id = ? AND client_id = ?', [Number(projectId), Number(target.id)]));
   if (me.role === 'client' && !(target && isOwner && Number(target.is_active) === 1)) {
     return ['forbidden', 'You can only hand a task back to KodeAura7.'];
   }
@@ -179,8 +186,7 @@ async function create(user, projectId, input) {
   const raw = input.assignee_user_id;
   if (raw !== undefined && raw !== null && raw !== '') {
     assignee = toInt(raw);
-    const clientId = Number(await db.scalar('SELECT client_id FROM projects WHERE id = ?', [projectId]));
-    const err = assignee === null ? ['invalid', MSG_BAD_ASSIGNEE] : await assigneeError(me, clientId, assignee);
+    const err = assignee === null ? ['invalid', MSG_BAD_ASSIGNEE] : await assigneeError(me, projectId, assignee);
     if (err) errors.assignee_user_id = err[1];
   }
   if (Object.keys(errors).length) return fail('invalid', errors);
@@ -278,7 +284,7 @@ async function assign(user, taskId, assigneeId) {
   let target = null;
   if (assigneeId !== null && assigneeId !== undefined && assigneeId !== '') {
     target = toInt(assigneeId);
-    const err = target === null ? ['invalid', MSG_BAD_ASSIGNEE] : await assigneeError(me, Number(task.project_client_id), target);
+    const err = target === null ? ['invalid', MSG_BAD_ASSIGNEE] : await assigneeError(me, Number(task.project_id), target);
     if (err) return fail(err[0], { assignee_user_id: err[1] });
   } else if (me.role === 'client') {
     return fail('forbidden', { assignee_user_id: 'You can only hand a task back to KodeAura7.' });
@@ -307,12 +313,15 @@ async function importTasks(user, projectId, content) {
   if (read.error) return fail('invalid', { file: read.error });
 
   const owner = await db.one("SELECT id, name, email FROM users WHERE role = 'owner' AND is_active = 1 ORDER BY id LIMIT 1");
-  const client = await db.one("SELECT u.id, u.name, u.email FROM projects p JOIN users u ON u.id = p.client_id WHERE p.id = ? AND u.is_active = 1", [projectId]);
+  const clients = await projectClients(projectId);
   const pickAssignee = (raw) => {
     const v = String(raw || '').trim().toLowerCase();
     if (v === '' || me.role !== 'owner') return null;
     if (['owner', 'me', 'kodeaura7', 'kode aura'].includes(v) || (owner && (v === owner.name.toLowerCase() || v === owner.email.toLowerCase()))) return owner ? owner.id : null;
-    if (['client', 'customer'].includes(v) || (client && (v === client.name.toLowerCase() || v === client.email.toLowerCase()))) return client ? client.id : null;
+    const named = clients.find((c) => v === c.name.toLowerCase() || v === c.email.toLowerCase());
+    if (named) return named.id;
+    if (['client', 'customer'].includes(v) && clients.length === 1) return clients[0].id;
+    if (['client', 'customer'].includes(v) && clients.length > 1) return { ambiguous: true };
     return undefined;
   };
 
@@ -327,7 +336,8 @@ async function importTasks(user, projectId, content) {
     const due = importer.mapDate(r.due_date);
     if (due === undefined) return skipped.push({ row: line, reason: `Date "${String(r.due_date).slice(0, 20)}" is not understood (use YYYY-MM-DD or DD/MM/YYYY).` });
     const assignee = pickAssignee(r.assignee);
-    if (assignee === undefined) return skipped.push({ row: line, reason: `Assignee "${String(r.assignee).slice(0, 30)}" is not the owner or this project's client.` });
+    if (assignee && assignee.ambiguous) return skipped.push({ row: line, reason: 'This project has several clients: use the client\'s name or email in the Assignee column.' });
+    if (assignee === undefined) return skipped.push({ row: line, reason: `Assignee "${String(r.assignee).slice(0, 30)}" is not the owner or one of this project's clients.` });
     return clean.push({ title: fields.title, description: fields.description ?? null, status, due, assignee });
   });
 
@@ -358,6 +368,7 @@ function presentComment(row) {
     body: row.body, // raw text: insert with textContent
     body_html: escapeHtml(row.body).replace(/\r\n|\r|\n/g, '<br>'), // already escaped: safe for innerHTML
     created_at: row.created_at,
+    time_label: fmtTime(row.created_at),
   };
 }
 
@@ -380,7 +391,7 @@ async function detail(user, taskId) {
     status_label: TASK_STATUS_LABELS[task.status] || task.status,
     comments: await commentRows(taskId),
     can_edit: can, can_change_status: can, can_assign: can,
-    assign_options: can ? await assignOptions(me, task.project_client_id) : [],
+    assign_options: can ? await assignOptions(me, task.project_id) : [],
     can_comment: true,
   };
 }
@@ -416,6 +427,6 @@ async function commentAdd(user, taskId, body) {
 }
 
 module.exports = {
-  TASK_STATUSES, TASK_STATUS_LABELS, MSG_FORBIDDEN, fail, freshUser, projectsForUser, board, find, userCanCreate,
+  TASK_STATUSES, TASK_STATUS_LABELS, MSG_FORBIDDEN, fail, freshUser, projectsForUser, projectClients, board, find, userCanCreate,
   userCanModify, assignOptions, create, importTasks, update, setStatus, assign, detail, commentList, commentAdd,
 };

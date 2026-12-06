@@ -230,3 +230,9 @@ If something fails, write down the step number and what you saw. Send it to your
 
 ## Importing tasks from a file
 On a project's board, click **Import from file** (next to "+ New task"). Choose a CSV file (save one from Excel or Google Sheets, or export from Jira/Azure/Trello) or a JSON list. Columns read, in any order: **Title** (required; also "Summary" or "Name"), Description, Status (To Do, In Progress, Waiting on Client, Done; words like Open, Closed, Backlog also work), Due date (`2026-12-31` or `31/12/2026`) and Assignee (`owner`, `client`, or their name or email). Download the template from the same pop-up. Up to 500 tasks at a time. Rows that cannot be read are skipped and listed, the rest are added; nothing existing is changed and no emails are sent.
+
+## Several clients on one project
+When you create or edit a **project**, tick every client who should see it: they all share the same board and can be assigned tasks. When you **add or edit a client**, the **Projects** list lets you tick the projects that client is on. Taking a client off a project removes their access and un-assigns their tasks in it. A comment you write is emailed to every client on the project; a client's comment is emailed to you.
+
+## Activity log
+**Admin -> Activity** shows who did what and when: sign-ins (including wrong passwords), page views (a project or task being opened) and every change (tasks created, edited, moved, assigned, commented on, imported; clients and projects added or changed; passwords reset). Filter by person or by type. Times are shown in the `TIMEZONE` setting (default Asia/Kolkata); the log is kept for about 13 months. Passwords are never recorded.

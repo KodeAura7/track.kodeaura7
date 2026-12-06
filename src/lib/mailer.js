@@ -97,19 +97,23 @@ async function notifyTaskAssigned(task, actor, recipientId) {
   } catch (e) { console.error('[tracker] notifyTaskAssigned:', e.message); }
 }
 
-/** Owner comments go to the project's client, client comments to the owner. */
+/** Owner comments go to the project's clients, client comments to the owner. Never to the author. */
 async function notifyCommentAdded(task, actor, comment) {
   try {
-    let to;
+    let recipients;
     if (actor.role === 'owner') {
-      to = await activeUser(task.project_client_id);
+      recipients = await db.query(
+        `SELECT u.id, u.name, u.email FROM project_clients pc JOIN users u ON u.id = pc.client_id
+          WHERE pc.project_id = ? AND u.is_active = 1`, [Number(task.project_id)]);
     } else {
       const row = await db.one("SELECT id FROM users WHERE role = 'owner' AND is_active = 1 ORDER BY id LIMIT 1");
-      to = row ? await activeUser(row.id) : null;
+      recipients = row ? [await activeUser(row.id)].filter(Boolean) : [];
     }
-    if (!to || Number(to.id) === Number(actor.id)) return;
-    const m = composeComment(task, to.name, actor.name, comment.body);
-    await send(to.email, to.name, m.subject, m.body);
+    for (const to of recipients) {
+      if (Number(to.id) === Number(actor.id)) continue;
+      const m = composeComment(task, to.name, actor.name, comment.body);
+      await send(to.email, to.name, m.subject, m.body);
+    }
   } catch (e) { console.error('[tracker] notifyCommentAdded:', e.message); }
 }
 

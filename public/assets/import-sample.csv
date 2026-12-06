@@ -1,0 +1,16 @@
+Title,Description,Status,Due date,Assignee
+Collect brand assets,"Logo files, colours and fonts from the client",Done,2026-12-01,owner
+Write homepage copy,"Headline, three benefit blocks and a call to action",Done,2026-12-05,owner
+Design homepage mock-up,Desktop and phone layouts in Figma,In Progress,2026-12-15,owner
+Design contact page,"Form, map and opening hours",To Do,2026-12-18,
+Build the navigation menu,Sticky header with a phone-friendly burger menu,To Do,2026-12-20,owner
+Approve the colour palette,Please confirm the two options we sent on 3 Dec,Waiting on Client,2026-12-10,
+Send product photos,"At least 10 photos, 2000px wide or larger",Waiting on Client,2026-12-12,
+Set up the contact form emails,Send enquiries to the shared inbox,To Do,2027-01-05,owner
+Add Google Analytics,Install the tracking code and test it,To Do,2027-01-08,
+Write the About page,Company story and team photos,In Progress,2026-12-22,
+Test on phones and tablets,"iPhone, Android and iPad checks",To Do,2027-01-12,owner
+Fix typos found in review,List is in the shared document,To Do,15/01/2027,
+Prepare launch checklist,"Domain, SSL, redirects, backups",To Do,2027-01-20,owner
+Final client sign-off,Client reviews the live site and approves,To Do,2027-01-25,
+Launch the website,Switch the domain to the new site,To Do,2027-01-31,owner

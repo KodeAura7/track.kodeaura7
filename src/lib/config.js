@@ -50,6 +50,8 @@ const config = {
     pass: env('SMTP_PASS', ''),
   },
   mailFrom: { address: env('MAIL_FROM', 'noreply@kodeaura7.in'), name: env('MAIL_FROM_NAME', 'KodeAura7 Tracker') },
+  // Times are stored in UTC and shown in this time zone (IANA name).
+  timezone: env('TIMEZONE', 'Asia/Kolkata'),
   trustProxy: env('TRUST_PROXY', '1'),
 };
 

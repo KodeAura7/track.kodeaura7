@@ -21,7 +21,12 @@ class Browser {
   async req(method, url, { form, json, headers = {}, csrf = true } = {}) {
     const h = { ...headers, Cookie: this.cookie };
     let bodyData;
-    if (form) { h['Content-Type'] = 'application/x-www-form-urlencoded'; bodyData = new URLSearchParams(csrf ? { _csrf: this.csrf, ...form } : form).toString(); }
+    if (form) {
+      h['Content-Type'] = 'application/x-www-form-urlencoded';
+      const params = new URLSearchParams();
+      for (const [k, v] of Object.entries(csrf ? { _csrf: this.csrf, ...form } : form)) (Array.isArray(v) ? v : [v]).forEach((x) => params.append(k, x)); // arrays = repeated fields, like a browser
+      bodyData = params.toString();
+    }
     if (json) { h['Content-Type'] = 'application/json'; h.Accept = 'application/json'; if (csrf) h['X-CSRF-Token'] = this.csrf; bodyData = JSON.stringify(json); }
     const res = await fetch(base + url, { method, headers: h, body: bodyData, redirect: 'manual' });
     const set = res.headers.getSetCookie ? res.headers.getSetCookie() : [];
@@ -42,6 +47,9 @@ const MAIL = config.mailLog;
 const mailLog = () => (fs.existsSync(MAIL) ? fs.readFileSync(MAIL, 'utf8') : '');
 
 test.before(async () => {
+  const setup = require('../src/lib/setup');
+  await setup.runSetup(); // creates the tables on an empty database, exactly as at server start
+  assert.equal(setup.status.state, 'ok', 'setup failed: ' + setup.status.code);
   for (const t of ['comments', 'tasks', 'projects', 'login_attempts', 'email_log', 'users']) await db.query(`DELETE FROM ${t}`);
   await db.query("INSERT INTO users (role,name,email,password_hash,can_create_tasks) VALUES ('owner','Test Owner','owner@test.local',?,1)",
     [await hashPassword('OwnerPass123!')]);
@@ -106,11 +114,11 @@ test('owner creates clients and projects (validation + duplicates)', async () =>
   assert.equal(r.status, 422); assert.match(r.text, /already in use/);
   S.alice = (await db.one("SELECT id FROM users WHERE email='alice@test.local'")).id;
   S.bob = (await db.one("SELECT id FROM users WHERE email='bob@test.local'")).id;
-  r = await o.post('/admin/projects', { name: '', client_id: '' });
+  r = await o.post('/admin/projects', { name: '', client_ids: [] });
   assert.equal(r.status, 422);
-  r = await o.post('/admin/projects', { name: 'Alice Site', client_id: String(S.alice), description: 'Website build' });
+  r = await o.post('/admin/projects', { name: 'Alice Site', client_ids: String(S.alice), description: 'Website build' });
   assert.equal(r.status, 303);
-  r = await o.post('/admin/projects', { name: 'Bob App', client_id: String(S.bob) });
+  r = await o.post('/admin/projects', { name: 'Bob App', client_ids: String(S.bob) });
   assert.equal(r.status, 303);
   S.aliceProj = (await db.one("SELECT id FROM projects WHERE name='Alice Site'")).id;
   S.bobProj = (await db.one("SELECT id FROM projects WHERE name='Bob App'")).id;
@@ -269,7 +277,7 @@ test('owner cannot deactivate self; moving a project clears old assignee; logout
   assert.match((await o.get('/admin/clients')).text, /deactivate your own account/);
   assert.equal(Number((await db.one('SELECT is_active a FROM users WHERE id=?', [ownerId])).a), 1);
   await db.query('UPDATE tasks SET assignee_user_id=? WHERE id=?', [S.alice, S.t2]);
-  r = await o.post(`/admin/projects/${S.aliceProj}`, { name: 'Alice Site', client_id: String(S.bob) });
+  r = await o.post(`/admin/projects/${S.aliceProj}`, { name: 'Alice Site', client_ids: String(S.bob) });
   assert.equal(r.status, 303);
   assert.equal((await db.one('SELECT assignee_user_id a FROM tasks WHERE id=?', [S.t2])).a, null);
   r = await o.post('/logout', {});
@@ -321,11 +329,84 @@ test('import tasks from CSV / JSON: mapping, skipped rows, permissions, no email
   const c = new Browser(); await c.login('bob@test.local', 'BobPass12345'); await c.get('/projects');
   r = await c.api('POST', `/api/projects/${S.bobProj}/tasks/import`, { content: 'Title\nX\n' });
   assert.equal(r.status, 403);
-  const other = (await db.query("INSERT INTO projects (client_id, name) VALUES (?, 'Alice Own')", [S.alice])).insertId;
+  const other = (await db.query("INSERT INTO projects (name) VALUES ('Alice Own')")).insertId;
+  await db.query('INSERT INTO project_clients (project_id, client_id) VALUES (?, ?)', [other, S.alice]);
   r = await c.api('POST', `/api/projects/${other}/tasks/import`, { content: 'Title\nX\n' });
   assert.equal(r.status, 404);
   assert.doesNotMatch((await c.get(`/projects/${S.bobProj}`)).text, /id="import-btn"/);
   // no CSRF token
   r = await o.api('POST', `/api/projects/${S.bobProj}/tasks/import`, { content: 'Title\nX\n' }, { csrf: false });
   assert.equal(r.status, 419);
+});
+
+test('several clients on one project; Project field on the client form', async () => {
+  const o = new Browser(); await o.login('owner@test.local', 'OwnerPass123!'); await o.get('/admin/clients/new');
+  // Add client form shows a Project field
+  const form = await o.get('/admin/clients/new');
+  assert.match(form.text, /name="project_ids"/); assert.match(form.text, /Projects/);
+  // Create a client already on two projects
+  let r = await o.post('/admin/clients', { name: 'Carol Client', email: 'carol@test.local', password: 'CarolPass1234', projects_present: '1', project_ids: [String(S.aliceProj), String(S.bobProj)] }).catch((e) => e);
+  assert.equal(r.status, 303);
+  const carol = (await db.one("SELECT id FROM users WHERE email='carol@test.local'")).id;
+  assert.deepEqual((await db.query('SELECT project_id p FROM project_clients WHERE client_id=? ORDER BY 1', [carol])).map((x) => x.p), [S.aliceProj, S.bobProj].sort((a, b) => a - b));
+  // Bob and Carol share Bob App; both can see it, Alice (not a member) cannot
+  const c = new Browser(); await c.login('carol@test.local', 'CarolPass1234');
+  assert.match((await c.get(`/projects/${S.bobProj}`)).text, /Bob App/);
+  assert.match((await c.get('/projects')).text, /Alice Site/);
+  assert.equal((await new Browser().login('alice@test.local', 'BrandNewPass99').then(async () => 0)), 0);
+  const a = new Browser(); await a.login('alice@test.local', 'BrandNewPass99');
+  assert.equal((await a.get(`/projects/${S.bobProj}`)).status, 404);
+  // Owner assigns a task to Carol (a member) and not to Alice (not a member)
+  await o.get(`/projects/${S.bobProj}`);
+  const t = (await o.api('POST', `/api/projects/${S.bobProj}/tasks`, { title: 'Shared task' })).data.task.id;
+  assert.equal((await o.api('POST', `/api/tasks/${t}/assign`, { assignee_user_id: carol })).status, 200);
+  assert.equal((await o.api('POST', `/api/tasks/${t}/assign`, { assignee_user_id: S.alice })).status, 422);
+  // Owner comment emails every active client on the project (Bob and Carol), not Alice
+  const before = mailLog().length;
+  await o.api('POST', `/api/tasks/${t}/comments`, { body: 'Hello both' });
+  const sent = mailLog().slice(before);
+  assert.match(sent, /To: bob@test.local/); assert.match(sent, /To: carol@test.local/); assert.doesNotMatch(sent, /To: alice@test.local/);
+  // Project form: several clients at once; removing one clears their assignment
+  r = await o.post(`/admin/projects/${S.bobProj}`, { name: 'Bob App', client_ids: [String(S.bob)] });
+  assert.equal(r.status, 303);
+  assert.equal((await db.one('SELECT assignee_user_id a FROM tasks WHERE id=?', [t])).a, null);
+  assert.equal((await c.get(`/projects/${S.bobProj}`)).status, 404, 'removed client loses access');
+  r = await o.post(`/admin/projects/${S.bobProj}`, { name: 'Bob App', clients_present: '1' });
+  assert.equal(r.status, 422); assert.match(r.text, /at least one client/);
+  // Edit client: tick/untick projects
+  r = await o.post(`/admin/clients/${carol}`, { name: 'Carol Client', email: 'carol@test.local', projects_present: '1', project_ids: String(S.bobProj) });
+  assert.equal(r.status, 303);
+  assert.deepEqual((await db.query('SELECT project_id p FROM project_clients WHERE client_id=?', [carol])).map((x) => x.p), [S.bobProj]);
+  r = await o.post(`/admin/clients/${carol}`, { name: 'Carol Client', email: 'carol@test.local', projects_present: '1' });
+  assert.equal((await db.query('SELECT 1 FROM project_clients WHERE client_id=?', [carol])).length, 0, 'nothing ticked = no projects');
+});
+
+test('activity log records sign-ins, portal opens, views and changes; owner-only page', async () => {
+  const o = new Browser(); await o.login('owner@test.local', 'OwnerPass123!');
+  await o.get('/projects');
+  const p = await o.get(`/projects/${S.bobProj}`);
+  await o.api('POST', `/api/projects/${S.bobProj}/tasks`, { title: 'Logged task' });
+  const tid = (await db.one("SELECT id FROM tasks WHERE title='Logged task'")).id;
+  await o.api('POST', `/api/tasks/${tid}/status`, { status: 'done' });
+  await o.api('POST', `/api/tasks/${tid}`, { title: 'Logged task 2', due_date: '2027-03-01' });
+  await o.get(`/tasks/${tid}`); await o.get(`/tasks/${tid}`);
+  await o.api('POST', `/api/tasks/${tid}/comments`, { body: 'A logged comment' });
+  const bad = new Browser(); await bad.login('owner@test.local', 'wrong-password');
+  const rows = await db.query("SELECT category, action, summary, user_name, ip FROM activity_log ORDER BY id");
+  const has = (action, re) => rows.some((r) => r.action === action && (!re || re.test(r.summary)));
+  assert.ok(has('login', /Signed in/)); assert.ok(has('view_project', /Bob App/));
+  assert.ok(!has('portal_opened'), 'a fresh sign-in is the visit; no duplicate "opened" event');
+  assert.ok(has('task_created', /Logged task/)); assert.ok(has('task_status', /from To Do to Done/));
+  assert.ok(has('task_updated', /title "Logged task" -> "Logged task 2"; due date none -> 2027-03-01/));
+  assert.ok(has('comment_added', /A logged comment/)); assert.ok(has('login_failed', /owner@test.local/));
+  assert.equal(rows.filter((r) => r.action === 'view_task' && /Logged task 2/.test(r.summary)).length, 1, 'refreshing is logged once');
+  assert.ok(rows.every((r) => r.ip)); assert.ok(!rows.some((r) => /OwnerPass|wrong-password/.test(r.summary)), 'no passwords in the log');
+  // owner page
+  const page = await o.get('/admin/activity');
+  assert.equal(page.status, 200); assert.match(page.text, /Logged task 2/); assert.match(page.text, /Signed in/);
+  assert.match((await o.get('/admin/activity?type=change')).text, /Logged task/);
+  assert.doesNotMatch((await o.get('/admin/activity?type=change')).text, /Signed in/);
+  // clients cannot open it
+  const c = new Browser(); await c.login('bob@test.local', 'BobPass12345');
+  assert.equal((await c.get('/admin/activity')).status, 403);
 });

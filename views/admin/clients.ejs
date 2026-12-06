@@ -20,7 +20,7 @@
     <div class="table-wrap">
       <table class="table admin-table">
         <thead>
-          <tr><th scope="col">Client</th><th scope="col">Email</th><th scope="col">Status</th><th scope="col">Can create tasks</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
+          <tr><th scope="col">Client</th><th scope="col">Email</th><th scope="col">Projects</th><th scope="col">Status</th><th scope="col">Can create tasks</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
         </thead>
         <tbody>
         <% clients.forEach(function (c) {
@@ -33,6 +33,7 @@
               <% if (c.company) { %><span class="muted small wrap"><%= c.company %></span><% } %></span>
             </td>
             <td data-label="Email" class="wrap"><%= c.email %></td>
+            <td data-label="Projects" class="wrap"><%= c.project_names || 'None yet' %></td>
             <td data-label="Status">
               <% if (active) { %><span class="badge badge-done">Active</span><% } else { %><span class="badge badge-off">Deactivated</span><% } %>
             </td>

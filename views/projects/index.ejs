@@ -22,7 +22,7 @@ const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
   <div class="project-grid">
     <% projects.forEach(function (p) {
         const total = p.task_count, done = p.done_count, waiting = p.wait_count || 0;
-        const client = p.client_name + (p.client_company ? ' · ' + p.client_company : '');
+        const client = p.client_name || 'No client yet';
         const summary = total === 0 ? 'No tasks yet' : done + ' of ' + plural(total, 'task') + ' done';
     %>
     <a class="project-card" href="/projects/<%= p.id %>">

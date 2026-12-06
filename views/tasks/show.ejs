@@ -101,7 +101,7 @@ if (can_assign) {
             <div class="comment">
               <span class="avatar<%= c.author_role === 'owner' ? ' owner' : '' %>" aria-hidden="true"><%= u.initials(c.author_name) %></span>
               <div class="comment-body">
-                <div class="comment-head"><strong><%= c.author_name %></strong><time datetime="<%= c.created_at.replace(' ', 'T') %>"><%= u.fmtTime(c.created_at) %></time></div>
+                <div class="comment-head"><strong><%= c.author_name %></strong><time datetime="<%= c.created_at.replace(' ', 'T') %>Z"><%= u.fmtTime(c.created_at) %></time></div>
                 <p><%- c.body_html %></p>
               </div>
             </div>

@@ -1,5 +1,7 @@
 'use strict';
 
+const config = require('./config');
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** Number of characters (code points), like PHP mb_strlen. */
@@ -34,8 +36,23 @@ const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(
 const fmtDay = (s) => (s ? `${parseInt(s.slice(8, 10), 10)} ${MONTHS[parseInt(s.slice(5, 7), 10) - 1]}` : '');
 /** '2026-03-05' -> '5 Mar 2026' */
 const fmtDayYear = (s) => (s ? `${fmtDay(s)} ${s.slice(0, 4)}` : '');
-/** '2026-03-05 14:05:00' -> '5 Mar, 14:05' */
-const fmtTime = (s) => (s ? `${fmtDay(s.slice(0, 10))}, ${s.slice(11, 16)}` : '');
+/** A stored UTC time ('2026-03-05 14:05:00') as a Date. */
+const utcDate = (s) => new Date(String(s).replace(' ', 'T') + 'Z');
+function inZone(s, withYear, withSeconds) {
+  if (!s) return '';
+  const d = utcDate(s);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = {};
+  new Intl.DateTimeFormat('en-GB', {
+    timeZone: config.timezone, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  }).formatToParts(d).forEach((x) => { p[x.type] = x.value; });
+  const hh = p.hour === '24' ? '00' : p.hour;
+  return `${p.day} ${p.month}${withYear ? ' ' + p.year : ''}, ${hh}:${p.minute}${withSeconds ? ':' + p.second : ''}`;
+}
+/** Stored UTC time -> '5 Mar, 14:05' in the configured time zone. */
+const fmtTime = (s) => inZone(s, false, false);
+/** -> '5 Mar 2026, 14:05:09' */
+const fmtDateTime = (s) => inZone(s, true, true);
 
 /** Up to two initials of a name, for avatars. */
 function initials(name) {
@@ -47,4 +64,4 @@ function initials(name) {
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const validEmail = (s) => EMAIL_RE.test(s);
 
-module.exports = { len, str, escapeHtml, toInt, parseDate, todayStr, fmtDay, fmtDayYear, fmtTime, initials, validEmail };
+module.exports = { zone: config.timezone, len, str, escapeHtml, toInt, parseDate, todayStr, fmtDay, fmtDayYear, fmtTime, fmtDateTime, utcDate, initials, validEmail };

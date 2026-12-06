@@ -13,11 +13,27 @@ const status = { state: 'pending', step: null, code: null, message: null };
 
 async function ensureSchema() {
   const sql = fs.readFileSync(path.join(config.root, 'sql', 'schema.sql'), 'utf8')
-    .split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');
+    .split('\n').map((l) => l.replace(/\s--\s.*$/, '')).filter((l) => !l.trim().startsWith('--')).join('\n'); // drop comments (they may contain ;)
   for (const stmt of sql.split(';').map((s) => s.trim()).filter(Boolean)) {
     status.step = stmt.slice(0, 60).replace(/\s+/g, ' ');
     await db.getPool().query(stmt);
   }
+}
+
+/** One-off upgrades for databases created by an earlier version. Safe to run on every start. */
+async function migrate() {
+  // v2: a project can have several clients. Move the old single client into project_clients, then clear the legacy column.
+  const col = await db.one(
+    "SELECT IS_NULLABLE n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'projects' AND COLUMN_NAME = 'client_id'");
+  if (col && col.n === 'NO') {
+    status.step = 'migrate: projects.client_id nullable';
+    await db.getPool().query('ALTER TABLE projects MODIFY client_id INT UNSIGNED NULL');
+  }
+  status.step = 'migrate: project_clients backfill';
+  await db.getPool().query('INSERT IGNORE INTO project_clients (project_id, client_id) SELECT id, client_id FROM projects WHERE client_id IS NOT NULL');
+  await db.getPool().query('UPDATE projects SET client_id = NULL WHERE client_id IS NOT NULL');
+  // Keep the activity log to about a year.
+  await db.getPool().query('DELETE FROM activity_log WHERE created_at < DATE_SUB(NOW(), INTERVAL 400 DAY)');
 }
 
 async function ensureOwner() {
@@ -39,6 +55,7 @@ async function ensureOwner() {
 async function runSetup() {
   try {
     await ensureSchema();
+    await migrate();
     status.step = 'owner';
     await ensureOwner();
     status.state = 'ok'; status.step = null;
@@ -49,4 +66,4 @@ async function runSetup() {
   }
 }
 
-module.exports = { runSetup, ensureSchema, ensureOwner, status };
+module.exports = { runSetup, ensureSchema, migrate, ensureOwner, status };

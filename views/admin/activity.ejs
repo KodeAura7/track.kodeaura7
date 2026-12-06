@@ -1,0 +1,70 @@
+<%
+const qs = (over) => {
+  const q = Object.assign({ user: filter.user, type: filter.type, page: page }, over);
+  return '?' + Object.keys(q).filter((k) => q[k] !== '' && q[k] !== null && q[k] !== undefined && !(k === 'page' && Number(q[k]) === 1)).map((k) => k + '=' + encodeURIComponent(q[k])).join('&');
+};
+const label = { access: 'Sign-in', view: 'Viewed', change: 'Changed' };
+%>
+<main class="container stack" id="main">
+  <div class="row between">
+    <h1>Admin</h1>
+    <%- include('_tabs', { tab }) %>
+  </div>
+
+  <section class="stack" aria-labelledby="activity-h">
+    <div class="row between">
+      <h2 id="activity-h">Activity</h2>
+      <span class="muted small"><%= total %> event<%= total === 1 ? '' : 's' %> &middot; times shown in <%= u.zone %></span>
+    </div>
+
+    <form class="filter-row" method="get" action="/admin/activity">
+      <div class="field">
+        <label for="f-user">Person</label>
+        <select id="f-user" name="user">
+          <option value="">Everyone</option>
+          <% users.forEach(function (x) { %><option value="<%= x.id %>"<%- String(x.id) === filter.user ? ' selected' : '' %>><%= x.name %></option><% }); %>
+        </select>
+      </div>
+      <div class="field">
+        <label for="f-type">What</label>
+        <select id="f-type" name="type">
+          <option value="">Everything</option>
+          <% Object.keys(categories).forEach(function (k) { %><option value="<%= k %>"<%- k === filter.type ? ' selected' : '' %>><%= categories[k] %></option><% }); %>
+        </select>
+      </div>
+      <div><button class="btn" type="submit">Filter</button></div>
+    </form>
+
+    <% if (!rows.length) { %>
+    <div class="empty"><h2>Nothing here yet</h2><p class="muted">Sign-ins, page views and changes will appear here as people use the portal.</p></div>
+    <% } else { %>
+    <div class="table-wrap">
+      <table class="table admin-table">
+        <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">Type</th><th scope="col">What happened</th><th scope="col">From</th></tr></thead>
+        <tbody>
+        <% rows.forEach(function (r) { %>
+          <tr>
+            <td data-label="When" class="activity-time"><%= u.fmtDateTime(r.created_at) %></td>
+            <td data-label="Who" class="wrap"><strong><%= r.user_name %></strong><% if (r.user_role) { %> <span class="muted small"><%= r.user_role === 'owner' ? 'owner' : 'client' %></span><% } %></td>
+            <td data-label="Type"><span class="badge badge-<%= r.category %>"><%= label[r.category] || r.category %></span></td>
+            <td data-label="What happened" class="wrap">
+              <% if (r.task_id && r.category !== 'change' || r.action === 'task_created') { %><a class="row-link" href="/tasks/<%= r.task_id %>"><%= r.summary %></a>
+              <% } else if (r.project_id && r.category === 'view') { %><a class="row-link" href="/projects/<%= r.project_id %>"><%= r.summary %></a>
+              <% } else { %><%= r.summary %><% } %>
+            </td>
+            <td data-label="From" class="muted small wrap" title="<%= r.user_agent || '' %>"><%= r.ip || '' %></td>
+          </tr>
+        <% }); %>
+        </tbody>
+      </table>
+    </div>
+    <% if (pages > 1) { %>
+    <nav class="pager" aria-label="Pages">
+      <% if (page > 1) { %><a class="btn btn-sm" href="/admin/activity<%= qs({ page: page - 1 }) %>">&larr; Newer</a><% } else { %><span></span><% } %>
+      <span class="muted small">Page <%= page %> of <%= pages %></span>
+      <% if (page < pages) { %><a class="btn btn-sm" href="/admin/activity<%= qs({ page: page + 1 }) %>">Older &rarr;</a><% } else { %><span></span><% } %>
+    </nav>
+    <% } %>
+    <% } %>
+  </section>
+</main>

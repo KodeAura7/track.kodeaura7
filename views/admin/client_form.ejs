@@ -42,6 +42,22 @@ const action = editing ? '/admin/clients/' + client.id : '/admin/clients';
         </div>
         <% } %>
       </div>
+      <fieldset class="field check-field">
+        <legend>Projects <span class="muted">(optional)</span></legend>
+        <input type="hidden" name="projects_present" value="1">
+        <% if (!projects.length) { %>
+        <p class="muted flush">No projects yet. <a href="/admin/projects/new">Create a project</a> first, or link this client to a project later.</p>
+        <% } else { %>
+        <div class="check-list">
+          <% const chosen = [].concat(old.project_ids === undefined ? [] : old.project_ids).map(String);
+             projects.forEach(function (p) { %>
+          <label class="check"><input type="checkbox" name="project_ids" value="<%= p.id %>"<%- chosen.includes(String(p.id)) ? ' checked' : '' %>>
+            <span><%= p.name %><% if (p.client_name) { %> <span class="muted small">· <%= p.client_name %></span><% } %></span></label>
+          <% }); %>
+        </div>
+        <span class="field-hint">Tick every project this client should see. A project can have several clients.</span>
+        <% } %>
+      </fieldset>
       <div class="row">
         <button class="btn btn-primary" type="submit"><%= editing ? 'Save' : 'Add client' %></button>
         <a class="btn" href="/admin/clients">Cancel</a>
