@@ -14,6 +14,10 @@ if (!config.db.database || !config.db.user) {
   process.exit(1);
 }
 
+process.on('unhandledRejection', (e) => console.error('[tracker] unhandled rejection:', e));
+process.on('uncaughtException', (e) => { console.error('[tracker] fatal:', e); process.exit(1); });
+
 const store = new MySQLStore({ clearExpired: true, checkExpirationInterval: 900000, expiration: 8 * 60 * 60 * 1000 }, db.getPool());
+store.onReady().catch((e) => console.error('[tracker] Session store could not reach the database (check DB_HOST, DB_NAME, DB_USER, DB_PASS):', e.message));
 const app = createApp({ sessionStore: store });
-app.listen(config.port, () => console.log(`KodeAura7 Tracker listening on port ${config.port}`));
+app.listen(config.port, '0.0.0.0', () => console.log(`KodeAura7 Tracker listening on port ${config.port}`));
