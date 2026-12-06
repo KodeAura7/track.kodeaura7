@@ -1,0 +1,44 @@
+# track.kodeaura7.in - web root rules (Apache / LiteSpeed on Hostinger)
+Options -Indexes -MultiViews
+DirectoryIndex index.php
+
+# Block hidden files and folders (.git, .env, .htpasswd ...) but keep .well-known for SSL.
+<IfModule mod_rewrite.c>
+RewriteEngine On
+
+# 1. Force HTTPS (also behind Hostinger's proxy, which sets X-Forwarded-Proto).
+RewriteCond %{HTTPS} !=on
+RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+# 2. Hidden files: return 403.
+RewriteRule (^|/)\.(?!well-known/) - [F,L]
+
+# 3. Never serve source, SQL, logs, configs or backups even if present in public/.
+RewriteRule \.(sql|log|bak|sh|md|ini|dist|sample|lock|env)$ - [F,L]
+
+# 4. Everything that is not a real file goes to the front controller.
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ index.php [L,QSA]
+</IfModule>
+
+# Belt and braces for hidden files.
+<FilesMatch "^\.(?!well-known)">
+    Require all denied
+</FilesMatch>
+
+# Security headers (the app sets the same ones on pages; this covers static files too).
+<IfModule mod_headers.c>
+    Header always set X-Frame-Options "DENY"
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set Referrer-Policy "same-origin"
+    Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+    Header always set Strict-Transport-Security "max-age=31536000" "expr=%{HTTPS} == 'on'"
+    Header always unset X-Powered-By
+</IfModule>
+
+# Keep PHP details private.
+<IfModule mod_php.c>
+    php_flag expose_php off
+</IfModule>

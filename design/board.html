@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Board - KodeAura7 Tracker</title><link rel="stylesheet" href="../public/assets/css/tokens.css"><link rel="stylesheet" href="../public/assets/css/app.css"></head><body>
+<header class="topbar"><div class="topbar-inner">
+<a class="brand" href="projects.html"><img src="../public/assets/img/logo-placeholder.svg" alt="KodeAura7"></a>
+<nav class="nav" aria-label="Main"><a href="projects.html" aria-current="page">Projects</a><a href="admin.html">Admin</a></nav>
+<div class="user"><span class="who muted">owner@kodeaura7.in</span><a class="btn btn-sm" href="login.html">Log out</a></div>
+</div></header>
+<main class="container stack">
+<div class="breadcrumb"><a href="projects.html">Projects</a> / Website Redesign</div>
+<div class="row between"><div><h1>Website Redesign</h1><span class="muted" style="font-size:var(--fs-sm)">Acme Ltd</span></div>
+<div class="row"><nav class="seg" aria-label="View"><a href="board.html" aria-current="page">Board</a><a href="list.html">List</a></nav><a class="btn btn-primary" href="task.html">+ New task</a><!-- hidden for clients without permission --></div></div>
+<div class="board" aria-label="Task board">
+<section class="column" aria-labelledby="c1"><div class="column-head"><span id="c1">To Do</span><span class="count">2</span></div><div class="cards">
+<a class="card" href="task.html" draggable="true"><div class="card-title">Collect brand assets</div><div class="card-meta"><span class="assignee"><span class="avatar">AC</span>Acme</span><span class="due">12 Dec</span></div></a>
+<a class="card" href="task.html" draggable="true"><div class="card-title">Draft sitemap</div><div class="card-meta"><span class="assignee"><span class="avatar owner">KA</span>KodeAura7</span><span class="due">14 Dec</span></div></a></div></section>
+<section class="column" aria-labelledby="c2"><div class="column-head"><span id="c2">In Progress</span><span class="count">1</span></div><div class="cards">
+<a class="card" href="task.html" draggable="true"><div class="card-title">Build homepage layout</div><div class="card-meta"><span class="assignee"><span class="avatar owner">KA</span>KodeAura7</span><span class="due">15 Dec</span></div></a></div></section>
+<section class="column" aria-labelledby="c3"><div class="column-head"><span id="c3">Waiting on Client</span><span class="count">2</span></div><div class="cards">
+<a class="card" href="task.html" draggable="true"><div class="card-title">Approve homepage design</div><div class="card-meta"><span class="assignee"><span class="avatar">AC</span>Acme</span><span class="due overdue">3 Dec</span></div></a>
+<a class="card" href="task.html" draggable="true"><div class="card-title">Provide hosting login</div><div class="card-meta"><span class="assignee"><span class="avatar">AC</span>Acme</span><span class="due">18 Dec</span></div></a></div></section>
+<section class="column" aria-labelledby="c4"><div class="column-head"><span id="c4">Done</span><span class="count">0</span></div><div class="cards">
+<div class="column-empty">Drop a task here</div></div></section>
+</div>
+<p class="muted" style="font-size:var(--fs-xs)">Desktop: drag a card to change its status. Phone: columns stack; change status from the task page (drag is not required).</p>
+</main></body></html>

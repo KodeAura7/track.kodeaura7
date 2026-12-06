@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log in - KodeAura7 Tracker</title><link rel="stylesheet" href="../public/assets/css/tokens.css"><link rel="stylesheet" href="../public/assets/css/app.css"></head><body>
+<main class="auth"><div class="auth-box">
+<div class="brand"><img src="../public/assets/img/logo-placeholder.svg" alt="KodeAura7"></div>
+<h1>Log in</h1><p class="muted" style="text-align:center;margin:0 0 var(--sp-5)">Track your projects and tasks.</p>
+<form class="panel stack" action="projects.html" method="post" novalidate>
+<!-- ERROR STATE: shown after a failed attempt. Same message for wrong email, wrong password, deactivated. -->
+<div class="alert alert-error" role="alert">Email or password is incorrect. Contact KodeAura7 if you need a new password.</div>
+<div class="field"><label for="email">Email</label><input class="input" id="email" name="email" type="email" autocomplete="username" placeholder="you@company.com" required></div>
+<div class="field"><label for="password">Password</label><input class="input" id="password" name="password" type="password" autocomplete="current-password" required></div>
+<button class="btn btn-primary" type="submit" style="width:100%">Log in</button>
+</form>
+<p class="muted" style="text-align:center;font-size:var(--fs-sm)">No account? Accounts are created by KodeAura7.</p>
+</div></main></body></html>

@@ -1,0 +1,5 @@
+# Real secrets and local files - never commit
+app/config.php
+*.log
+.DS_Store
+dist/

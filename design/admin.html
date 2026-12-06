@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin - KodeAura7 Tracker</title><link rel="stylesheet" href="../public/assets/css/tokens.css"><link rel="stylesheet" href="../public/assets/css/app.css"></head><body>
+<header class="topbar"><div class="topbar-inner">
+<a class="brand" href="projects.html"><img src="../public/assets/img/logo-placeholder.svg" alt="KodeAura7"></a>
+<nav class="nav" aria-label="Main"><a href="projects.html">Projects</a><a href="admin.html" aria-current="page">Admin</a></nav>
+<div class="user"><span class="who muted">owner@kodeaura7.in</span><a class="btn btn-sm" href="login.html">Log out</a></div>
+</div></header>
+<main class="container stack">
+<h1>Admin</h1>
+<section class="stack" aria-labelledby="cl"><div class="row between"><h2 id="cl">Clients</h2><a class="btn btn-primary btn-sm" href="#new-client">Add client</a></div>
+<div class="table-wrap"><table class="table"><thead><tr><th>Client</th><th>Email</th><th>Active</th><th>Can create tasks</th><th>Password</th></tr></thead><tbody>
+<tr><td data-label="Client"><strong>Acme Ltd</strong></td><td data-label="Email">ops@acme.example</td>
+<td data-label="Active"><label class="switch"><input type="checkbox" role="switch" checked aria-label="Acme Ltd active"><span class="track"></span></label></td>
+<td data-label="Can create tasks"><label class="switch"><input type="checkbox" role="switch" checked aria-label="Acme Ltd can create tasks"><span class="track"></span></label></td>
+<td data-label="Password"><button class="btn btn-sm">Reset password</button></td></tr>
+<tr><td data-label="Client"><strong>Bright Dental</strong> <span class="badge badge-off">Deactivated</span></td><td data-label="Email">hello@brightdental.example</td>
+<td data-label="Active"><label class="switch"><input type="checkbox" role="switch" aria-label="Bright Dental active"><span class="track"></span></label></td>
+<td data-label="Can create tasks"><label class="switch"><input type="checkbox" role="switch" aria-label="Bright Dental can create tasks"><span class="track"></span></label></td>
+<td data-label="Password"><button class="btn btn-sm">Reset password</button></td></tr>
+</tbody></table></div></section>
+
+<section class="panel" id="new-client" aria-labelledby="nc"><h2 class="panel-title" id="nc">Add client</h2>
+<form class="stack" action="#" method="post"><div class="form-grid">
+<div class="field"><label for="n">Name</label><input class="input" id="n" required></div>
+<div class="field"><label for="e">Login email</label><input class="input" id="e" type="email" required></div>
+<div class="field"><label for="p">Temporary password</label><input class="input" id="p" type="text" autocomplete="off" required><span class="field-hint">Minimum 10 characters. Share it with the client yourself.</span></div></div>
+<label class="row"><span class="switch"><input type="checkbox" role="switch"><span class="track"></span></span> Allow this client to create tasks</label>
+<div><button class="btn btn-primary" type="submit">Create client</button></div></form></section>
+
+<section class="panel" id="new-project" aria-labelledby="np"><h2 class="panel-title" id="np">Create project</h2>
+<form class="stack" action="#" method="post"><div class="form-grid">
+<div class="field"><label for="pn">Project name</label><input class="input" id="pn" required></div>
+<div class="field"><label for="pc">Client</label><select id="pc" required><option value="">Select a client...</option><option>Acme Ltd</option><option>Bright Dental</option></select></div></div>
+<div class="field"><label for="pd">Description (optional)</label><textarea id="pd"></textarea></div>
+<div><button class="btn btn-primary" type="submit">Create project</button></div></form></section>
+</main></body></html>
