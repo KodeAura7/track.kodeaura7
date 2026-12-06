@@ -14,9 +14,10 @@
   var summary = document.getElementById('import-summary');
   var skippedList = document.getElementById('import-skipped');
   var text = null;
+  var xlsx = null; // base64 of an Excel file
 
   function reset() {
-    file.value = ''; text = null; go.disabled = true; err.hidden = true;
+    file.value = ''; text = null; xlsx = null; go.disabled = true; err.hidden = true;
     form.hidden = false; result.hidden = true; skippedList.innerHTML = '';
   }
   function fail(msg) { err.textContent = msg; err.hidden = false; }
@@ -26,23 +27,33 @@
   document.getElementById('import-done').addEventListener('click', function () { window.location.reload(); });
 
   file.addEventListener('change', function () {
-    err.hidden = true; text = null; go.disabled = true;
+    err.hidden = true; text = null; xlsx = null; go.disabled = true;
     var f = file.files && file.files[0];
     if (!f) return;
     if (f.size > 1.5 * 1024 * 1024) { fail('That file is too big. Please keep it under 1.5 MB.'); return; }
     var reader = new FileReader();
+    if (/\.xlsx$/i.test(f.name)) {
+      reader.onload = function () {
+        var bytes = new Uint8Array(reader.result), bin = '';
+        for (var i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+        xlsx = btoa(bin); go.disabled = false;
+      };
+      reader.onerror = function () { fail("We couldn't read that file."); };
+      reader.readAsArrayBuffer(f);
+      return;
+    }
     reader.onload = function () { text = String(reader.result || ''); go.disabled = text.trim() === ''; if (go.disabled) fail('That file is empty.'); };
     reader.onerror = function () { fail("We couldn't read that file."); };
     reader.readAsText(f);
   });
 
   go.addEventListener('click', function () {
-    if (text === null) return;
+    if (text === null && xlsx === null) return;
     go.disabled = true; var label = go.textContent; go.textContent = 'Importing...'; err.hidden = true;
     fetch('/api/projects/' + dialog.getAttribute('data-project-id') + '/tasks/import', {
       method: 'POST', credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-Token': dialog.getAttribute('data-csrf') },
-      body: JSON.stringify({ content: text })
+      body: JSON.stringify(xlsx !== null ? { xlsx_base64: xlsx } : { content: text })
     }).then(function (r) { return r.json().catch(function () { return { ok: false, error: 'Something went wrong. Please try again.' }; }); })
       .then(function (d) {
         go.textContent = label;

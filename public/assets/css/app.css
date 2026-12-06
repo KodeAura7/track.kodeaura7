@@ -284,3 +284,12 @@ progress.progress::-moz-progress-bar { background: var(--accent); }
 .badge-access { background: var(--accent-soft); color: var(--accent); }
 .badge-view { background: #eef0f3; color: #475467; }
 .badge-change { background: #fff4e5; color: #9a5b00; }
+
+/* @mentions in comments */
+.mention { color: var(--accent, #2f5bea); background: rgba(47, 91, 234, 0.1); border-radius: 4px; padding: 0 3px; font-weight: 600; }
+.mention-wrap { position: relative; }
+.mention-menu { position: absolute; left: 0; right: 0; z-index: 20; margin: 4px 0 0; padding: 4px; list-style: none; background: #fff;
+  border: 1px solid var(--border, #e5e7eb); border-radius: var(--radius); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12); max-height: 200px; overflow: auto; }
+.mention-menu li { padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: var(--fs-sm); }
+.mention-menu li small { color: var(--text-muted); margin-left: 6px; }
+.mention-menu li[aria-selected="true"], .mention-menu li:hover { background: var(--bg-subtle); }

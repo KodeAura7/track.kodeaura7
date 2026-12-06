@@ -178,4 +178,57 @@
       }).catch(function () { busy(btn, false); showErrors(cForm, {}, MSG_SAVE_FAILED); });
     });
   }
+
+  // ---- @mentions: type "@" in the comment box to pick someone to tag ----------------------------------
+  (function () {
+    var ta = cForm && cForm.elements.body;
+    if (!ta) return;
+    var people = [];
+    try { people = JSON.parse(ta.getAttribute('data-mentions') || '[]'); } catch (err) { people = []; }
+    if (!people.length) return;
+    var wrap = el('div', 'mention-wrap');
+    ta.parentNode.insertBefore(wrap, ta); wrap.appendChild(ta);
+    var menu = el('ul', 'mention-menu');
+    menu.setAttribute('role', 'listbox'); menu.hidden = true;
+    wrap.appendChild(menu);
+    var items = []; var active = 0; var start = -1;
+    function close() { menu.hidden = true; items = []; start = -1; }
+    function render() {
+      menu.innerHTML = '';
+      items.forEach(function (p, i) {
+        var li = el('li', '', p.name);
+        li.appendChild(el('small', '', p.role === 'owner' ? 'KodeAura7' : 'Client'));
+        li.setAttribute('role', 'option'); li.setAttribute('aria-selected', i === active ? 'true' : 'false');
+        li.addEventListener('mousedown', function (ev) { ev.preventDefault(); pick(p); });
+        menu.appendChild(li);
+      });
+      menu.hidden = !items.length;
+    }
+    function pick(p) {
+      var caret = ta.selectionStart;
+      var insert = '@' + p.name + ' ';
+      ta.value = ta.value.slice(0, start) + insert + ta.value.slice(caret);
+      var pos = start + insert.length;
+      ta.setSelectionRange(pos, pos); ta.focus(); close();
+    }
+    function update() {
+      var before = ta.value.slice(0, ta.selectionStart);
+      var m = /(^|\s)@([^@\n]{0,40})$/.exec(before);
+      if (!m) { close(); return; }
+      start = before.length - m[2].length - 1;
+      var q = m[2].toLowerCase();
+      items = people.filter(function (p) { return p.name.toLowerCase().indexOf(q) !== -1; }).slice(0, 6);
+      active = 0; render();
+    }
+    ta.addEventListener('input', update);
+    ta.addEventListener('click', update);
+    ta.addEventListener('blur', function () { setTimeout(close, 100); });
+    ta.addEventListener('keydown', function (e) {
+      if (menu.hidden) return;
+      if (e.key === 'ArrowDown') { e.preventDefault(); active = (active + 1) % items.length; render(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); active = (active - 1 + items.length) % items.length; render(); }
+      else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pick(items[active]); }
+      else if (e.key === 'Escape') { e.preventDefault(); close(); }
+    });
+  })();
 })();

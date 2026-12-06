@@ -115,7 +115,7 @@ if (can_assign) {
             <input type="hidden" name="_csrf" value="<%= csrfToken %>">
             <div class="field" data-field="body">
               <label for="c-body">Add a comment</label>
-              <textarea id="c-body" name="body" rows="3" maxlength="5000" placeholder="Write a comment..."></textarea>
+              <textarea id="c-body" name="body" rows="3" maxlength="5000" placeholder="Write a comment... Type @ to tag someone" data-mentions="<%= JSON.stringify(mention_options) %>" autocomplete="off"></textarea>
               <span class="field-error" data-error hidden></span>
             </div>
             <div><button class="btn btn-primary" type="submit">Post comment</button></div>

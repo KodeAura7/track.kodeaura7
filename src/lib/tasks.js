@@ -301,15 +301,16 @@ async function assign(user, taskId, assigneeId) {
 }
 
 /**
- * Import tasks from a file's text (CSV or JSON) into one project. Same permission as creating a task.
+ * Import tasks from a file's text (Excel, CSV or JSON) into one project. Same permission as creating a task.
  * Rows that are not valid are skipped with a reason; the rest are added (no emails are sent for imports).
  * Optional "assignee" column: "owner"/"me"/"kodeaura7" or the project's client (name or email); ignored for clients.
  */
-async function importTasks(user, projectId, content) {
+async function importTasks(user, projectId, content, xlsxBase64) {
   const me = await freshUser(user);
   if (!me || !(await canAccessProject(me, projectId))) return fail('not_found');
   if (!(await userCanCreate(me, projectId))) return fail('forbidden', { _form: MSG_NO_CREATE });
-  const read = importer.readRows(content);
+  const read = typeof xlsxBase64 === 'string' && xlsxBase64 !== ''
+    ? await importer.readXlsx(Buffer.from(xlsxBase64, 'base64')) : importer.readRows(content);
   if (read.error) return fail('invalid', { file: read.error });
 
   const owner = await db.one("SELECT id, name, email FROM users WHERE role = 'owner' AND is_active = 1 ORDER BY id LIMIT 1");
@@ -361,23 +362,61 @@ async function importTasks(user, projectId, content) {
 
 // ---------------------------------------------------------------- detail and comments
 
-function presentComment(row) {
+const escapeRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const mentionRe = (name) => new RegExp(`(^|[^\\p{L}\\p{N}_])@${escapeRe(name)}(?![\\p{L}\\p{N}_])`, 'iu');
+
+/** People who can be tagged in a comment on this task: the owner and the project's clients (active only), never the author. */
+async function mentionables(me, projectId) {
+  const list = [...(await db.query("SELECT id, name, role FROM users WHERE role = 'owner' AND is_active = 1 ORDER BY id")),
+    ...(await projectClients(projectId))];
+  return list.filter((p) => Number(p.id) !== Number(me.id)).map((p) => ({ id: Number(p.id), name: p.name, role: p.role }));
+}
+
+/** Ids of the people tagged as "@Full Name" in text. Only names from `people` count; longest names are matched first. */
+function parseMentions(text, people) {
+  const found = new Set();
+  let rest = text;
+  [...people].sort((a, b) => b.name.length - a.name.length).forEach((p) => {
+    const re = mentionRe(p.name);
+    if (!re.test(rest)) return;
+    found.add(Number(p.id));
+    rest = rest.replace(new RegExp(re.source, 'giu'), (m, pre) => pre); // used up: "@Bob Smith" must not also tag "Bob"
+  });
+  return [...found];
+}
+
+function presentComment(row, names = []) {
+  let html = escapeHtml(row.body);
+  if (names.length) { // one pass over all names (longest first), so a short name never re-matches inside a longer one
+    const alt = names.map((n) => escapeRe(escapeHtml(n))).join('|');
+    html = html.replace(new RegExp(`(^|[^\\p{L}\\p{N}_])(@(?:${alt}))(?![\\p{L}\\p{N}_])`, 'giu'),
+      (m, pre, tag) => `${pre}<span class="mention">${tag}</span>`);
+  }
   return {
     id: Number(row.id), task_id: Number(row.task_id), user_id: Number(row.user_id),
     author_name: row.author_name, author_role: row.author_role,
     body: row.body, // raw text: insert with textContent
-    body_html: escapeHtml(row.body).replace(/\r\n|\r|\n/g, '<br>'), // already escaped: safe for innerHTML
+    body_html: html.replace(/\r\n|\r|\n/g, '<br>'), // already escaped: safe for innerHTML
     created_at: row.created_at,
     time_label: fmtTime(row.created_at),
   };
 }
 
-async function commentRows(taskId) {
+/** Names that get highlighted when written as "@Name": the owner(s) and every client on the project. */
+async function highlightNames(projectId) {
+  const rows = await db.query(
+    `SELECT name FROM users WHERE role = 'owner'
+      UNION SELECT u.name FROM project_clients pc JOIN users u ON u.id = pc.client_id WHERE pc.project_id = ?`, [Number(projectId)]);
+  return rows.map((r) => r.name).sort((a, b) => b.length - a.length);
+}
+
+async function commentRows(taskId, projectId) {
   const rows = await db.query(
     `SELECT c.id, c.task_id, c.user_id, c.body, c.created_at, u.name AS author_name, u.role AS author_role
        FROM comments c JOIN users u ON u.id = c.user_id
       WHERE c.task_id = ? ORDER BY c.created_at ASC, c.id ASC`, [taskId]);
-  return rows.map(presentComment);
+  const names = await highlightNames(projectId);
+  return rows.map((r) => presentComment(r, names));
 }
 
 /** Task page data: task, comments (oldest first) and what this user may do. Null if no access. */
@@ -389,7 +428,8 @@ async function detail(user, taskId) {
   return {
     task,
     status_label: TASK_STATUS_LABELS[task.status] || task.status,
-    comments: await commentRows(taskId),
+    comments: await commentRows(taskId, task.project_id),
+    mention_options: await mentionables(me, task.project_id),
     can_edit: can, can_change_status: can, can_assign: can,
     assign_options: can ? await assignOptions(me, task.project_id) : [],
     can_comment: true,
@@ -399,8 +439,9 @@ async function detail(user, taskId) {
 /** Comments on a task, oldest first. Null if the user cannot see the task. */
 async function commentList(user, taskId) {
   const me = await freshUser(user);
-  if (!me || !(await find(me, taskId))) return null;
-  return commentRows(taskId);
+  const task = me ? await find(me, taskId) : null;
+  if (!task) return null;
+  return commentRows(taskId, task.project_id);
 }
 
 /** Add a comment (anyone who can see the task, including a client without create rights). */
@@ -421,8 +462,9 @@ async function commentAdd(user, taskId, body) {
   const comment = presentComment({
     id, task_id: taskId, user_id: Number(me.id), body: text, author_name: me.name, author_role: me.role,
     created_at: await db.scalar('SELECT created_at FROM comments WHERE id = ?', [id]),
-  });
-  await mailer.notifyCommentAdded(task, me, comment);
+  }, await highlightNames(task.project_id));
+  const tagged = parseMentions(text, await mentionables(me, task.project_id));
+  await mailer.notifyCommentAdded(task, me, comment, tagged);
   return { ok: true, errors: {}, comment };
 }
 

@@ -67,6 +67,10 @@ function readRows(content) {
     const head = grid[0];
     records = grid.slice(1).map((cells) => { const r = {}; head.forEach((h, i) => { r[h] = cells[i] === undefined ? '' : cells[i]; }); return r; });
   }
+  return finish(records);
+}
+
+function finish(records) {
   const rows = records.map(mapRecord);
   if (!rows.some((r) => r.title !== undefined)) return { error: 'We could not find a "Title" column. Use the template for the right column names.' };
   if (rows.length > MAX_ROWS) return { error: `Please import at most ${MAX_ROWS} tasks at a time.` };
@@ -98,4 +102,33 @@ function mapDate(s) {
   return undefined;
 }
 
-module.exports = { readRows, mapStatus, mapDate, parseCsv, MAX_ROWS };
+const cellText = (v) => {
+  if (v === null || v === undefined) return '';
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? '' : v.toISOString().slice(0, 10); // Excel dates arrive as UTC midnight
+  if (typeof v === 'object') {
+    if (v.result !== undefined) return cellText(v.result); // formula
+    if (Array.isArray(v.richText)) return v.richText.map((t) => t.text).join('');
+    if (v.text !== undefined) return cellText(v.text); // hyperlink
+    return '';
+  }
+  return String(v);
+};
+
+/** An Excel (.xlsx) file as a Buffer -> same result as readRows. The first sheet is read; its first row is the header. */
+async function readXlsx(buffer) {
+  const ExcelJS = require('exceljs');
+  const wb = new ExcelJS.Workbook();
+  try { await wb.xlsx.load(buffer); } catch (e) { return { error: "We couldn't read that Excel file. Please save it as .xlsx and try again." }; }
+  const ws = wb.worksheets[0];
+  if (!ws || ws.actualRowCount < 2) return { error: 'The file needs a header row (Title, Description, Status, Due date) and at least one task.' };
+  const head = []; ws.getRow(1).eachCell({ includeEmpty: true }, (c, n) => { head[n] = cellText(c.value).trim(); });
+  const records = [];
+  for (let r = 2; r <= ws.rowCount && records.length <= MAX_ROWS; r++) {
+    const rec = {}; let any = false;
+    head.forEach((h, n) => { if (!h) return; const v = cellText(ws.getRow(r).getCell(n).value); rec[h] = v; if (v.trim() !== '') any = true; });
+    if (any) records.push(rec);
+  }
+  return finish(records);
+}
+
+module.exports = { readRows, readXlsx, mapStatus, mapDate, parseCsv, MAX_ROWS };

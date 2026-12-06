@@ -237,6 +237,28 @@ test('comments: validation, escaping, and emails to the other party only', async
   assert.ok(log.length >= 3 && log.every((x) => x.status === 'sent'));
 });
 
+test('comments: @Name tags notify the tagged person once, highlight, and ignore people outside the project', async () => {
+  const o = S.owner; const a = S.alice_b;
+  const aliceName = (await db.one('SELECT name FROM users WHERE id = ?', [S.alice])).name;
+  const before = mailLog().length;
+  let r = await o.api('POST', `/api/tasks/${S.t1}/comments`, { body: `Please check this @${aliceName.toUpperCase()}, thanks` });
+  assert.equal(r.status, 201);
+  assert.match(r.data.comment.body_html, /<span class="mention">@/);
+  const sent = mailLog().slice(before);
+  assert.match(sent, /To: alice@test.local \| Subject: Test Owner mentioned you on "Design home page"/);
+  assert.equal((sent.match(/To: alice@test.local/g) || []).length, 1); // no second "new comment" email
+  const before2 = mailLog().length;
+  r = await o.api('POST', `/api/tasks/${S.t1}/comments`, { body: 'Hey @Bob Client, ignore this' }); // Bob is not on this project
+  assert.equal(r.status, 201);
+  assert.doesNotMatch(mailLog().slice(before2), /To: bob@test.local/);
+  assert.doesNotMatch(r.data.comment.body_html, /class="mention"/);
+  r = await a.api('POST', `/api/tasks/${S.t1}/comments`, { body: 'Question for @Test Owner' });
+  assert.equal(r.status, 201);
+  assert.match(mailLog().slice(before2), /To: owner@test.local \| Subject: .* mentioned you on "Design home page"/);
+  r = await a.get(`/tasks/${S.t1}`);
+  assert.match(r.text, /data-mentions="[^"]*Test Owner/);
+});
+
 test('client can only edit tasks that are theirs', async () => {
   const a = S.alice_b;
   let r = await a.api('POST', `/api/tasks/${S.t1}`, { title: 'Hacked' });
@@ -320,6 +342,15 @@ test('import tasks from CSV / JSON: mapping, skipped rows, permissions, no email
   // JSON
   r = await o.api('POST', `/api/projects/${S.bobProj}/tasks/import`, { content: JSON.stringify([{ title: 'From JSON', status: 'done' }, { Title: 'Second JSON' }]) });
   assert.equal(r.data.imported, 2);
+  // Excel: the downloadable template and sample files must import cleanly
+  const xl = (n) => fs.readFileSync(path.join(__dirname, '..', 'public', 'assets', n)).toString('base64');
+  r = await o.api('POST', `/api/projects/${S.bobProj}/tasks/import`, { xlsx_base64: xl('import-sample.xlsx') });
+  assert.equal(r.status, 201); assert.equal(r.data.imported, 15); assert.equal(r.data.skipped.length, 0);
+  r = await o.api('POST', `/api/projects/${S.bobProj}/tasks/import`, { xlsx_base64: xl('import-template.xlsx') });
+  assert.equal(r.status, 201); assert.equal(r.data.imported, 4);
+  assert.ok((await db.scalar("SELECT COUNT(*) FROM tasks WHERE title = 'Design the home page' AND due_date = '2026-12-31'")) >= 1);
+  r = await o.api('POST', `/api/projects/${S.bobProj}/tasks/import`, { xlsx_base64: Buffer.from('not excel').toString('base64') });
+  assert.equal(r.status, 422);
   // bad files
   r = await o.api('POST', `/api/projects/${S.bobProj}/tasks/import`, { content: 'Foo,Bar\n1,2\n' });
   assert.equal(r.status, 422); assert.match(r.data.error, /Title/);

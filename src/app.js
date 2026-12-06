@@ -99,7 +99,7 @@ function createApp({ sessionStore } = {}) {
   app.get('/favicon.ico', (req, res) => res.redirect(301, '/assets/img/logo-placeholder.svg'));
 
   // The import route takes a whole file as text, so it gets a larger body limit than everything else.
-  app.use('/api/projects/:id/tasks/import', express.json({ limit: '2mb' }));
+  app.use('/api/projects/:id/tasks/import', express.json({ limit: '3mb' }));
   app.use(express.urlencoded({ extended: false, limit: '100kb' }));
   app.use(express.json({ limit: '100kb' }));
 
@@ -229,7 +229,7 @@ function createApp({ sessionStore } = {}) {
 
   app.get('/admin/clients/new', requireOwner, wrap(async (req, res) =>
     res.view('admin/client_form', {
-      title: 'Add client', client: null, errors: {}, old: { project_ids: util.str(req.query.project_id) ? [util.str(req.query.project_id)] : [] },
+      title: 'Add client', clientRec: null, errors: {}, old: { project_ids: util.str(req.query.project_id) ? [util.str(req.query.project_id)] : [] },
       projects: await admin.listProjects(), ...flashPull(req),
     })));
 
@@ -238,7 +238,7 @@ function createApp({ sessionStore } = {}) {
     if (!r.ok) {
       const old = { ...body(req) }; delete old.password; // never echo a password back
       return res.view('admin/client_form', {
-        title: 'Add client', client: null, errors: r.errors, old, projects: await admin.listProjects(), ...flashPull(req),
+        title: 'Add client', clientRec: null, errors: r.errors, old, projects: await admin.listProjects(), ...flashPull(req),
       }, 422);
     }
     await activity.log(req, 'change', 'client_created', `Added client ${r.client.name} (${r.client.email})${r.projects.length ? ' to ' + r.projects.join(', ') : ''}`);
@@ -250,7 +250,7 @@ function createApp({ sessionStore } = {}) {
     const client = await admin.findClient(id(req));
     if (!client) return notFound(req, res);
     return res.view('admin/client_form', {
-      title: 'Edit client', client, errors: {}, old: client, projects: await admin.listProjects(), ...flashPull(req),
+      title: 'Edit client', clientRec: client, errors: {}, old: client, projects: await admin.listProjects(), ...flashPull(req),
     });
   }));
 
@@ -259,7 +259,7 @@ function createApp({ sessionStore } = {}) {
     if (r === null) return notFound(req, res);
     if (!r.ok) {
       return res.view('admin/client_form', {
-        title: 'Edit client', client: await admin.findClient(id(req)), errors: r.errors, old: body(req),
+        title: 'Edit client', clientRec: await admin.findClient(id(req)), errors: r.errors, old: body(req),
         projects: await admin.listProjects(), ...flashPull(req),
       }, 422);
     }
@@ -415,7 +415,7 @@ function createApp({ sessionStore } = {}) {
   }));
 
   app.post('/api/projects/:id(\\d{1,9})/tasks/import', requireLogin, wrap(async (req, res) => {
-    const r = await tasks.importTasks(req.user, id(req), body(req).content);
+    const r = await tasks.importTasks(req.user, id(req), body(req).content, body(req).xlsx_base64);
     if (!r.ok) return respondFailure(req, res, r, `/projects/${id(req)}`);
     await activity.log(req, 'change', 'tasks_imported', `Imported ${r.imported} task${r.imported === 1 ? '' : 's'} from a file${r.skipped.length ? ` (${r.skipped.length} skipped)` : ''}`, { projectId: id(req) });
     return res.status(201).json({ ok: true, imported: r.imported, skipped: r.skipped });

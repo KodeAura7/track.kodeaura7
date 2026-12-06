@@ -1,11 +1,11 @@
 <%
-const editing = client !== null;
+const editing = clientRec !== null;
 const val = (k) => (old[k] === undefined || old[k] === null ? '' : String(old[k]));
 const err = (k) => String(errors[k] || '');
-const action = editing ? '/admin/clients/' + client.id : '/admin/clients';
+const action = editing ? '/admin/clients/' + clientRec.id : '/admin/clients';
 %>
 <main class="container stack" id="main">
-  <p class="breadcrumb flush"><a href="/admin/clients">Clients</a> / <%= editing ? client.name : 'Add client' %></p>
+  <p class="breadcrumb flush"><a href="/admin/clients">Clients</a> / <%= editing ? clientRec.name : 'Add client' %></p>
   <h1><%= title %></h1>
 
   <section class="panel" aria-labelledby="details-h">
@@ -67,9 +67,9 @@ const action = editing ? '/admin/clients/' + client.id : '/admin/clients';
 
   <% if (editing) { %>
   <section class="panel" id="reset-password" aria-labelledby="reset-h">
-    <h2 class="panel-title" id="reset-h">Reset password for <%= client.name %></h2>
-    <form class="stack" method="post" action="/admin/clients/<%= client.id %>/password" data-loading="Saving..."
-          data-confirm-title="Reset password for <%= client.name %>?"
+    <h2 class="panel-title" id="reset-h">Reset password for <%= clientRec.name %></h2>
+    <form class="stack" method="post" action="/admin/clients/<%= clientRec.id %>/password" data-loading="Saving..."
+          data-confirm-title="Reset password for <%= clientRec.name %>?"
           data-confirm-text="Their old password will stop working straight away." data-confirm-button="Reset password" data-confirm-kind="primary">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>">
       <p class="muted flush">Choose a new password. Their old one will stop working straight away.</p>

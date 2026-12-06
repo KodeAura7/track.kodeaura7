@@ -34,6 +34,15 @@ function composeComment(task, recipientName, commenter, commentBody) {
   };
 }
 
+function composeMention(task, recipientName, commenter, commentBody) {
+  const title = oneLine(task.title);
+  return {
+    subject: `${oneLine(commenter)} mentioned you on "${title}"`,
+    body: `Hi ${oneLine(recipientName)},\n\n${oneLine(commenter)} mentioned you in a comment on "${title}" in the project "${oneLine(task.project_name)}":\n\n`
+      + `"${excerpt(commentBody)}"\n\nRead it and reply here:\n${taskLink(task.id)}\n\nThanks,\nKodeAura7 Tracker\n\n${FOOTER}`,
+  };
+}
+
 let transport = null;
 function getTransport() {
   if (!transport) {
@@ -101,8 +110,9 @@ async function notifyTaskAssigned(task, actor, recipientId) {
   } catch (e) { console.error('[tracker] notifyTaskAssigned:', e.message); }
 }
 
-/** Owner comments go to the project's clients, client comments to the owner. Never to the author. */
-async function notifyCommentAdded(task, actor, comment) {
+/** Owner comments go to the project's clients, client comments to the owner, and anyone tagged with @Name (taggedIds)
+ *  gets a "mentioned you" email as well. Nobody gets two emails for one comment, and the author gets none. */
+async function notifyCommentAdded(task, actor, comment, taggedIds = []) {
   try {
     let recipients;
     if (actor.role === 'owner') {
@@ -113,12 +123,22 @@ async function notifyCommentAdded(task, actor, comment) {
       const row = await db.one("SELECT id FROM users WHERE role = 'owner' AND is_active = 1 ORDER BY id LIMIT 1");
       recipients = row ? [await activeUser(row.id)].filter(Boolean) : [];
     }
+    const tagged = new Set(taggedIds.map(Number));
+    const sentTo = new Set();
+    for (const id of tagged) {
+      if (id === Number(actor.id)) continue;
+      const to = await activeUser(id);
+      if (!to) continue;
+      const m = composeMention(task, to.name, actor.name, comment.body);
+      await send(to.email, to.name, m.subject, m.body);
+      sentTo.add(Number(to.id));
+    }
     for (const to of recipients) {
-      if (Number(to.id) === Number(actor.id)) continue;
+      if (Number(to.id) === Number(actor.id) || sentTo.has(Number(to.id))) continue;
       const m = composeComment(task, to.name, actor.name, comment.body);
       await send(to.email, to.name, m.subject, m.body);
     }
   } catch (e) { console.error('[tracker] notifyCommentAdded:', e.message); }
 }
 
-module.exports = { send, composeAssigned, composeComment, notifyTaskAssigned, notifyCommentAdded, oneLine };
+module.exports = { send, composeAssigned, composeComment, composeMention, notifyTaskAssigned, notifyCommentAdded, oneLine };
