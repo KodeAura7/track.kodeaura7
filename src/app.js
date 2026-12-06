@@ -72,12 +72,12 @@ function createApp({ sessionStore } = {}) {
     if (config.sessionSecret && key.length === 8 && auth.safeEqual(key, config.sessionSecret.slice(0, 8))) {
       const mask = (v) => (v ? `${v.slice(0, 5)}...(${v.length} chars)` : '(empty)');
       let mailLog = [];
-      try { mailLog = await db.query('SELECT created_at, status, subject, error FROM email_log ORDER BY id DESC LIMIT 5'); } catch (e) { mailLog = [{ error: e.code || 'error' }]; }
+      try { mailLog = await db.query('SELECT created_at, status, subject, error, to_email FROM email_log ORDER BY id DESC LIMIT 5'); } catch (e) { mailLog = [{ error: e.code || 'error' }]; }
       const mk = (v) => (v ? `${String(v).slice(0, 3)}...(${String(v).length} chars)` : '(empty)');
       out.mail = {
         mode: config.mailMode, host: config.smtp.host, port: config.smtp.port, secure: config.smtp.secure,
         user: mk(config.smtp.user), passwordLength: config.smtp.pass.length, from: config.mailFrom.address, baseUrl: config.baseUrl,
-        recent: mailLog.map((m) => ({ at: m.created_at, status: m.status, subject: m.subject && String(m.subject).slice(0, 50), error: m.error })),
+        recent: mailLog.map((m) => ({ at: m.created_at, status: m.status, to: m.to_email ? String(m.to_email).replace(/^(.).*(@.*)$/, '$1***$2') : null, subject: m.subject && String(m.subject).slice(0, 50), error: m.error })),
       };
       out.detail = {
         mysqlMessage: dbMessage || setup.status.message,

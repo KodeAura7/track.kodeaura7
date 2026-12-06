@@ -64,12 +64,16 @@ async function send(toEmail, toName, subjectIn, body) {
     if (!validEmail(to)) throw new Error('Invalid recipient address');
     let note = null;
     if (config.mailMode === 'smtp') {
-      await getTransport().sendMail({
+      const info = await getTransport().sendMail({
         from: { name: oneLine(config.mailFrom.name), address: oneLine(config.mailFrom.address) },
         to: { name: oneLine(toName), address: to },
         subject, text: body,
         headers: { 'Auto-Submitted': 'auto-generated' },
       });
+      if (!info.accepted || !info.accepted.length || (info.rejected && info.rejected.length)) {
+        throw new Error(`Mail server rejected the recipient: ${(info.rejected || []).join(', ') || 'none accepted'} ${info.response || ''}`.slice(0, 300));
+      }
+      note = `Accepted by the mail server: ${String(info.response || '').slice(0, 120)}`;
     } else {
       fs.mkdirSync(path.dirname(config.mailLog), { recursive: true, mode: 0o750 });
       fs.appendFileSync(config.mailLog, `=== ${new Date().toISOString()} | To: ${to} | Subject: ${subject}\n${body}\n`);
