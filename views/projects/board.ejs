@@ -33,6 +33,7 @@ const isOverdue = (t) => t.due_date && t.due_date < today && t.status !== 'done'
       </nav>
       <% } %>
       <% if (canCreate) { %>
+      <button type="button" class="btn" id="import-btn" aria-haspopup="dialog" hidden>Import from file</button>
       <button type="button" class="btn btn-primary" id="new-task-btn" aria-haspopup="dialog" hidden>+ New task</button>
       <% } %>
     </div>
@@ -150,5 +151,31 @@ const isOverdue = (t) => t.due_date && t.due_date < today && t.status !== 'done'
     </div>
   </form>
 </dialog>
+<% } %>
+<% if (canCreate) { %>
+<dialog class="dialog" id="import-dialog" aria-labelledby="import-title" data-project-id="<%= project.id %>" data-csrf="<%= csrfToken %>">
+  <h2 id="import-title">Import tasks from a file</h2>
+  <div id="import-form" class="stack">
+    <p class="muted flush">Choose a CSV file (you can save one from Excel or Google Sheets) or a JSON file. Columns we read:
+      <strong>Title</strong> (required), Description, Status, Due date, Assignee.</p>
+    <p class="flush"><a href="/assets/import-template.csv" download>Download the template</a></p>
+    <div class="alert alert-error" role="alert" id="import-error" hidden></div>
+    <div class="field">
+      <label for="import-file">File</label>
+      <input class="input" type="file" id="import-file" accept=".csv,.json,.txt,text/csv,application/json,text/plain">
+      <span class="field-hint" id="import-info">Up to 500 tasks. Imported tasks are added to this project; nothing is changed or deleted. No emails are sent.</span>
+    </div>
+    <div class="row dialog-actions">
+      <button type="button" class="btn btn-primary" id="import-go" disabled>Import</button>
+      <button type="button" class="btn" data-close-dialog>Cancel</button>
+    </div>
+  </div>
+  <div id="import-result" class="stack" hidden>
+    <div class="alert alert-success" role="status" id="import-summary"></div>
+    <ul id="import-skipped" class="muted small"></ul>
+    <div class="row dialog-actions"><button type="button" class="btn btn-primary" id="import-done">Done</button></div>
+  </div>
+</dialog>
+<script src="/assets/js/import.js" defer></script>
 <% } %>
 <script src="/assets/js/board.js" defer></script>

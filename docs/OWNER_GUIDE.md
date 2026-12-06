@@ -227,3 +227,6 @@ If something fails, write down the step number and what you saw. Send it to your
 | Client cannot see a project | Check that the project is linked to the right client. |
 | Client wants to add tasks | Switch on **Can create tasks** (section 6). |
 | Emails are missing | Ask them to check spam. Then tell your developer. |
+
+## Importing tasks from a file
+On a project's board, click **Import from file** (next to "+ New task"). Choose a CSV file (save one from Excel or Google Sheets, or export from Jira/Azure/Trello) or a JSON list. Columns read, in any order: **Title** (required; also "Summary" or "Name"), Description, Status (To Do, In Progress, Waiting on Client, Done; words like Open, Closed, Backlog also work), Due date (`2026-12-31` or `31/12/2026`) and Assignee (`owner`, `client`, or their name or email). Download the template from the same pop-up. Up to 500 tasks at a time. Rows that cannot be read are skipped and listed, the rest are added; nothing existing is changed and no emails are sent.

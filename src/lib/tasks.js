@@ -12,6 +12,7 @@ const db = require('./db');
 const { canAccessProject } = require('./access');
 const mailer = require('./mailer');
 const { len, toInt, parseDate, escapeHtml } = require('./util');
+const importer = require('./importer');
 
 const TASK_STATUSES = ['todo', 'in_progress', 'waiting_on_client', 'done'];
 const TASK_STATUS_LABELS = { todo: 'To Do', in_progress: 'In Progress', waiting_on_client: 'Waiting on Client', done: 'Done' };
@@ -293,6 +294,61 @@ async function assign(user, taskId, assigneeId) {
   return { ok: true, errors: {}, changed, task: fresh };
 }
 
+/**
+ * Import tasks from a file's text (CSV or JSON) into one project. Same permission as creating a task.
+ * Rows that are not valid are skipped with a reason; the rest are added (no emails are sent for imports).
+ * Optional "assignee" column: "owner"/"me"/"kodeaura7" or the project's client (name or email); ignored for clients.
+ */
+async function importTasks(user, projectId, content) {
+  const me = await freshUser(user);
+  if (!me || !(await canAccessProject(me, projectId))) return fail('not_found');
+  if (!(await userCanCreate(me, projectId))) return fail('forbidden', { _form: MSG_NO_CREATE });
+  const read = importer.readRows(content);
+  if (read.error) return fail('invalid', { file: read.error });
+
+  const owner = await db.one("SELECT id, name, email FROM users WHERE role = 'owner' AND is_active = 1 ORDER BY id LIMIT 1");
+  const client = await db.one("SELECT u.id, u.name, u.email FROM projects p JOIN users u ON u.id = p.client_id WHERE p.id = ? AND u.is_active = 1", [projectId]);
+  const pickAssignee = (raw) => {
+    const v = String(raw || '').trim().toLowerCase();
+    if (v === '' || me.role !== 'owner') return null;
+    if (['owner', 'me', 'kodeaura7', 'kode aura'].includes(v) || (owner && (v === owner.name.toLowerCase() || v === owner.email.toLowerCase()))) return owner ? owner.id : null;
+    if (['client', 'customer'].includes(v) || (client && (v === client.name.toLowerCase() || v === client.email.toLowerCase()))) return client ? client.id : null;
+    return undefined;
+  };
+
+  const skipped = []; const clean = [];
+  read.rows.forEach((r, i) => {
+    const line = i + 2; // spreadsheet row number: header is row 1
+    const [fields, errors] = validateFields({ title: r.title, description: r.description || '', due_date: undefined }, false);
+    if (errors.title) return skipped.push({ row: line, reason: errors.title.replace('Please give the task a title.', 'No title.') });
+    if (errors.description) return skipped.push({ row: line, reason: 'Description is too long.' });
+    const status = importer.mapStatus(r.status);
+    if (status === null) return skipped.push({ row: line, reason: `Unknown status "${String(r.status).slice(0, 30)}".` });
+    const due = importer.mapDate(r.due_date);
+    if (due === undefined) return skipped.push({ row: line, reason: `Date "${String(r.due_date).slice(0, 20)}" is not understood (use YYYY-MM-DD or DD/MM/YYYY).` });
+    const assignee = pickAssignee(r.assignee);
+    if (assignee === undefined) return skipped.push({ row: line, reason: `Assignee "${String(r.assignee).slice(0, 30)}" is not the owner or this project's client.` });
+    return clean.push({ title: fields.title, description: fields.description ?? null, status, due, assignee });
+  });
+
+  try {
+    await db.transaction(async (conn) => {
+      const next = {};
+      for (const t of clean) {
+        if (next[t.status] === undefined) next[t.status] = await nextPosition(projectId, t.status, conn);
+        await db.query(
+          `INSERT INTO tasks (project_id, title, description, status, assignee_user_id, created_by, due_date, position)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [projectId, t.title, t.description, t.status, t.assignee, Number(me.id), t.due, next[t.status]++], conn);
+      }
+    });
+  } catch (e) {
+    console.error('[tracker] import tasks:', e.message);
+    return fail('failed', { _form: "We couldn't import the tasks. Nothing was added. Please try again." });
+  }
+  return { ok: true, errors: {}, imported: clean.length, skipped };
+}
+
 // ---------------------------------------------------------------- detail and comments
 
 function presentComment(row) {
@@ -361,5 +417,5 @@ async function commentAdd(user, taskId, body) {
 
 module.exports = {
   TASK_STATUSES, TASK_STATUS_LABELS, MSG_FORBIDDEN, fail, freshUser, projectsForUser, board, find, userCanCreate,
-  userCanModify, assignOptions, create, update, setStatus, assign, detail, commentList, commentAdd,
+  userCanModify, assignOptions, create, importTasks, update, setStatus, assign, detail, commentList, commentAdd,
 };

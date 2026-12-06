@@ -89,6 +89,8 @@ function createApp({ sessionStore } = {}) {
   }));
   app.get('/favicon.ico', (req, res) => res.redirect(301, '/assets/img/logo-placeholder.svg'));
 
+  // The import route takes a whole file as text, so it gets a larger body limit than everything else.
+  app.use('/api/projects/:id/tasks/import', express.json({ limit: '2mb' }));
   app.use(express.urlencoded({ extended: false, limit: '100kb' }));
   app.use(express.json({ limit: '100kb' }));
 
@@ -333,6 +335,12 @@ function createApp({ sessionStore } = {}) {
     const r = await tasks.create(req.user, id(req), body(req));
     if (!r.ok) return respondFailure(req, res, r, `/projects/${id(req)}`);
     return respondSuccess(req, res, { task: r.task }, 'Task added.', `/tasks/${r.id}`, 201);
+  }));
+
+  app.post('/api/projects/:id(\\d{1,9})/tasks/import', requireLogin, wrap(async (req, res) => {
+    const r = await tasks.importTasks(req.user, id(req), body(req).content);
+    if (!r.ok) return respondFailure(req, res, r, `/projects/${id(req)}`);
+    return res.status(201).json({ ok: true, imported: r.imported, skipped: r.skipped });
   }));
 
   app.get(both('/tasks/:id(\\d{1,9})'), requireLogin, wrap(async (req, res) => {

@@ -287,3 +287,45 @@ test('error pages and unknown routes', async () => {
   const r = await b.api('GET', '/api/projects');
   assert.equal(r.status, 401);
 });
+
+test('import tasks from CSV / JSON: mapping, skipped rows, permissions, no emails', async () => {
+  const o = new Browser(); await o.login('owner@test.local', 'OwnerPass123!');
+  const page = await o.get(`/projects/${S.bobProj}`);
+  assert.match(page.text, /id="import-btn"/); assert.match(page.text, /import\.js/);
+  const mailBefore = mailLog().length;
+  const csv = '﻿Summary;Description;State;Due Date;Assigned To\r\n'
+    + 'Imported one;"multi\nline, with comma";Closed;31/12/2026;\r\n'
+    + 'Imported two;;In Review;2027-01-15 00:00:00;owner\r\n'
+    + 'Imported three;;Backlog;;Bob Client\r\n'
+    + ';no title;To Do;;\r\n'
+    + 'Bad status;;Nonsense;;\r\n'
+    + 'Bad date;;Done;32/13/2026;\r\n'
+    + 'Bad person;;Done;;Somebody Else\r\n';
+  let r = await o.api('POST', `/api/projects/${S.bobProj}/tasks/import`, { content: csv });
+  assert.equal(r.status, 201); assert.equal(r.data.imported, 3); assert.equal(r.data.skipped.length, 4);
+  assert.deepEqual(r.data.skipped.map((x) => x.row), [5, 6, 7, 8]);
+  assert.equal(mailLog().length, mailBefore, 'imports send no emails');
+  const rows = await db.query("SELECT title,status,due_date,assignee_user_id a,description FROM tasks WHERE title LIKE 'Imported %' ORDER BY id");
+  assert.deepEqual(rows.map((x) => [x.title, x.status, x.due_date]), [['Imported one', 'done', '2026-12-31'], ['Imported two', 'in_progress', '2027-01-15'], ['Imported three', 'todo', null]]);
+  assert.equal(rows[0].description, 'multi\nline, with comma');
+  assert.equal(rows[2].a, S.bob); assert.ok(rows[1].a);
+  // JSON
+  r = await o.api('POST', `/api/projects/${S.bobProj}/tasks/import`, { content: JSON.stringify([{ title: 'From JSON', status: 'done' }, { Title: 'Second JSON' }]) });
+  assert.equal(r.data.imported, 2);
+  // bad files
+  r = await o.api('POST', `/api/projects/${S.bobProj}/tasks/import`, { content: 'Foo,Bar\n1,2\n' });
+  assert.equal(r.status, 422); assert.match(r.data.error, /Title/);
+  r = await o.api('POST', `/api/projects/${S.bobProj}/tasks/import`, { content: '' });
+  assert.equal(r.status, 422);
+  // a client without permission, and a client on someone else's project
+  const c = new Browser(); await c.login('bob@test.local', 'BobPass12345'); await c.get('/projects');
+  r = await c.api('POST', `/api/projects/${S.bobProj}/tasks/import`, { content: 'Title\nX\n' });
+  assert.equal(r.status, 403);
+  const other = (await db.query("INSERT INTO projects (client_id, name) VALUES (?, 'Alice Own')", [S.alice])).insertId;
+  r = await c.api('POST', `/api/projects/${other}/tasks/import`, { content: 'Title\nX\n' });
+  assert.equal(r.status, 404);
+  assert.doesNotMatch((await c.get(`/projects/${S.bobProj}`)).text, /id="import-btn"/);
+  // no CSRF token
+  r = await o.api('POST', `/api/projects/${S.bobProj}/tasks/import`, { content: 'Title\nX\n' }, { csrf: false });
+  assert.equal(r.status, 419);
+});
