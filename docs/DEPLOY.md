@@ -8,7 +8,7 @@ Hostinger's screens change from time to time; the names below are what the Node.
 
 ## 1. Database (hPanel -> Databases -> Management)
 1. Create a MySQL database + user + strong password (Hostinger adds a prefix such as `u123456789_`). Link the user to the database with all privileges.
-2. phpMyAdmin -> select the database -> Import -> `sql/schema.sql`. Import it once, on an empty database.
+2. Nothing to import: when the app starts it creates any missing tables itself (from `sql/schema.sql`, which is safe to run again). The database user must have all privileges.
 
 ## 2. Create the app from GitHub
 1. hPanel -> Websites -> Add website -> **Node.js Apps** (import Git repository). Connect GitHub and pick `KodeAura7/track.kodeaura7`.
@@ -42,11 +42,16 @@ Set these in the app's **Environment variables** screen (names exactly as shown)
 hPanel -> Security -> SSL: install the free SSL for the subdomain and switch on **Force HTTPS**. The app marks its cookies Secure, so sign-in only works over HTTPS.
 
 ## 5. Create the owner login
-In hPanel's terminal (or SSH), in the app folder, with the same variables set (or a `.env` file there):
-```
-node scripts/create-owner.js "Your Name" you@example.com 'a-long-password-10+'
-```
-It refuses to run twice. Delete any `.env` you created afterwards if the variables are set in hPanel.
+Add three more environment variables, then redeploy/restart. On start-up, if no owner exists yet, the app creates it:
+
+| Name | Value |
+|---|---|
+| `OWNER_EMAIL` | your login email |
+| `OWNER_PASSWORD` | a strong password, 10+ characters |
+| `OWNER_NAME` | your name (optional) |
+
+Once you can sign in, **delete `OWNER_PASSWORD`** from the settings (it is ignored from then on, and should not stay in plain text). Change it later by asking for a reset, or directly in the database.
+(Alternative with a terminal: `node scripts/create-owner.js "Your Name" you@example.com 'password'`.)
 
 ## 6. Smoke test (use a throwaway client, not a real one)
 - [ ] `http://<site>` redirects to `https://`, padlock shows.
@@ -68,6 +73,7 @@ Push to the branch; Hostinger redeploys. **Before** a release that changes `sql/
 
 ## If something is wrong
 - **403 / blank page on the subdomain:** the subdomain is still pointing at an old folder instead of the Node.js app. Re-create or re-attach the domain in the Node.js app screen.
-- **App will not start:** check the app's logs. It prints exactly which setting is missing (`SESSION_SECRET`, `DB_*`).
+- **App will not start / error page:** check the app's logs. It prints exactly what is wrong (a missing `SESSION_SECRET`, or `Setup failed` with the database error).
+- **Plain-text "Internal Server Error":** use Node 20 or newer (not 18) in the app's settings.
 - **Cannot stay signed in:** HTTPS is not active, or `NODE_ENV` is not `production` on a real site (cookies are only marked Secure in production).
 - **No emails:** the Owner can look in the `email_log` table (status `failed` + error text) in phpMyAdmin.

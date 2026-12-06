@@ -1,7 +1,7 @@
 -- KodeAura7 Client Project Tracker - MySQL 8 / MariaDB 10.4+
 SET NAMES utf8mb4;
 
-CREATE TABLE users (
+CREATE TABLE IF NOT EXISTS users (
   id               INT UNSIGNED NOT NULL AUTO_INCREMENT,
   role             ENUM('owner','client') NOT NULL DEFAULT 'client',
   name             VARCHAR(150) NOT NULL,
@@ -16,7 +16,7 @@ CREATE TABLE users (
   KEY idx_users_role (role)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE projects (
+CREATE TABLE IF NOT EXISTS projects (
   id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
   client_id   INT UNSIGNED NOT NULL,
   name        VARCHAR(190) NOT NULL,
@@ -28,7 +28,7 @@ CREATE TABLE projects (
   CONSTRAINT fk_projects_client FOREIGN KEY (client_id) REFERENCES users (id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE tasks (
+CREATE TABLE IF NOT EXISTS tasks (
   id               INT UNSIGNED NOT NULL AUTO_INCREMENT,
   project_id       INT UNSIGNED NOT NULL,
   title            VARCHAR(255) NOT NULL,
@@ -49,7 +49,7 @@ CREATE TABLE tasks (
   CONSTRAINT fk_tasks_creator  FOREIGN KEY (created_by)       REFERENCES users (id)    ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE comments (
+CREATE TABLE IF NOT EXISTS comments (
   id         INT UNSIGNED NOT NULL AUTO_INCREMENT,
   task_id    INT UNSIGNED NOT NULL,
   user_id    INT UNSIGNED NOT NULL,
@@ -62,7 +62,7 @@ CREATE TABLE comments (
   CONSTRAINT fk_comments_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE email_log (
+CREATE TABLE IF NOT EXISTS email_log (
   id         INT UNSIGNED NOT NULL AUTO_INCREMENT,
   to_email   VARCHAR(190) NOT NULL,
   subject    VARCHAR(255) NOT NULL,
@@ -75,7 +75,7 @@ CREATE TABLE email_log (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Failed sign-in attempts, used for rate limiting (block after 5 per email, or 20 per IP, in 10 minutes).
-CREATE TABLE login_attempts (
+CREATE TABLE IF NOT EXISTS login_attempts (
   id           INT UNSIGNED NOT NULL AUTO_INCREMENT,
   email        VARCHAR(190) NOT NULL,
   ip           VARCHAR(45) NOT NULL,
